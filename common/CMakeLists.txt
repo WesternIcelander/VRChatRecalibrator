@@ -1,5 +1,4 @@
 # Code shared by driver, overlay, tools and unit tests.
-# Later steps add ipc_protocol.h here.
 add_library(vrcr_common STATIC
     version.h
     version.cpp
@@ -9,8 +8,13 @@ add_library(vrcr_common STATIC
     config.h
     config.cpp
     snapshot.h
-    snapshot.cpp)
+    snapshot.cpp
+    ipc_protocol.h
+    ipc_protocol.cpp)
 target_include_directories(vrcr_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # openvr_headers: only for pose_math_driver.h (header-only DriverPose_t adapter).
 target_link_libraries(vrcr_common
     PUBLIC vrcr_options nlohmann_json openvr_headers)
+# Debug-only IPC commands (`activate`, see ipc_protocol.h). PUBLIC so the
+# driver and tools that link vrcr_common agree on ipc::kDebugCommandsEnabled.
+target_compile_definitions(vrcr_common PUBLIC $<$<CONFIG:Debug>:VRCR_DEBUG_COMMANDS>)
