@@ -112,7 +112,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 ### Phase 0 — Project skeleton
 
 - [x] **0.1** Add `.gitignore` (`build/`, `.vs/`) and make the first commit of the existing repo (`handoff.md`, `PLAN.md`, `CLAUDE.md`, `.gitattributes`).
-- [ ] **0.2** Build at below-normal process priority with limited parallelism (helper `scripts/build.ps1`), so building doesn't make VR stutter. Root `CMakeLists.txt` (x64, C++20, `/W4`, static MSVC runtime for the DLLs), `FetchContent` for OpenVR, MinHook, nlohmann/json, ImGui; empty targets for driver, overlay, testrig, tools and unit tests; `package/driver.vrdrivermanifest` (`"name": "vrchatrecal"`, `"alwaysActivate": true`, `"resourceOnly": false`, `"hmd_presence": []`) and a `package` target that assembles `build/package/vrchatrecal/`. Verify: configures, builds, package folder matches the layout.
+- [x] **0.2** Build at below-normal process priority with limited parallelism (helper `scripts/build.ps1`), so building doesn't make VR stutter. Root `CMakeLists.txt` (x64, C++20, `/W4`, static MSVC runtime for the DLLs), `FetchContent` for OpenVR, MinHook, nlohmann/json, ImGui; empty targets for driver, overlay, testrig, tools and unit tests; `package/driver.vrdrivermanifest` (`"name": "vrchatrecal"`, `"alwaysActivate": true`, `"resourceOnly": false`, `"hmd_presence": []`) and a `package` target that assembles `build/package/vrchatrecal/`. Verify: configures, builds, package folder matches the layout.
 
 ### Phase 1 — Minimal driver that loads and logs
 
