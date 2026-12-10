@@ -534,7 +534,9 @@ void Controller::EnterActive()
     std::string replayed, missing;
     for (std::size_t k = 0; k < snapshot_.devices.size(); ++k) {
         const std::string& serial = snapshot_.devices[k].serial;
-        if (activeIndices_[k] < pose_state::kMaxDevices) {
+        // A disconnected device stays in the table (it is replayed again if it
+        // reconnects) but passes through while disconnected (replay::Substitute).
+        if (activeIndices_[k] < pose_state::kMaxDevices && pose_state::IsConnected(activeIndices_[k])) {
             replayed += (replayed.empty() ? "" : ", ") + serial + "[" + std::to_string(activeIndices_[k]) + "]";
         } else {
             missing += (missing.empty() ? "" : ", ") + serial;
