@@ -1036,7 +1036,7 @@ install was unregistered first. SteamVR was closed and restarted by the user.
   real use; it is covered by the testrig `lying_back` / `lying_side` integration tests.
 
 Follow-ups:
-- Install a build with the triggers-up end and the log fix (8fd4c92), and try a quick press
-  once in VR.
+- Done 22:17: build with the triggers-up end installed; a quick press (0.13 s down) ended fake mode
+  107 ms after both were let go; the user confirmed it worked in VRChat.
 - Run the integration suite (especially `09_triggers` and `18_overlay_lifecycle`, changed for the triggers-up end)
   when SteamVR is free.
