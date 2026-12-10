@@ -18,3 +18,10 @@ target_link_libraries(vrcr_common
 # Debug-only IPC commands (`activate`, see ipc_protocol.h). PUBLIC so the
 # driver and tools that link vrcr_common agree on ipc::kDebugCommandsEnabled.
 target_compile_definitions(vrcr_common PUBLIC $<$<CONFIG:Debug>:VRCR_DEBUG_COMMANDS>)
+
+# Client of the driver pipe (Windows named pipe), for the overlay and ipc_cli.
+add_library(vrcr_ipc_client STATIC
+    ipc_client.h
+    ipc_client.cpp)
+target_include_directories(vrcr_ipc_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(vrcr_ipc_client PUBLIC vrcr_common vrcr_options)

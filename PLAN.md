@@ -138,7 +138,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 ### Phase 5 — IPC
 
 - [x] **5.1** `common/ipc_protocol.h`: requests `status`, `arm`, `cancel`, `record`, `set_config`, `dashboard {open}`, `floor {raw_to_standing[12]}`, plus debug-build-only `activate`; responses `{ok, error?, status}`. Status: state, countdown/remaining seconds, snapshot summary, config, hook health, trigger-detection health, connected devices covered / not covered by the snapshot.
-- [ ] **5.2** `driver/ipc_server.*`: background thread, overlapped named pipe, one client at a time, reconnects, stops cleanly in `Cleanup`. Commands are queued and applied on the `RunFrame` thread.
+- [x] **5.2** `driver/ipc_server.*`: background thread, overlapped named pipe, one client at a time, reconnects, stops cleanly in `Cleanup`. Commands are queued and applied on the `RunFrame` thread.
 - [ ] **5.3** `ipc_client` (shared by overlay and CLI) with connect retry and timeouts, and `tools/ipc_cli`, which also reads the floor transform via `VR_Init(VRApplication_Background)` and sends `floor` before `record`/`arm`/`activate`. Integration test: `ipc_cli status` answers in test mode.
 
 ### Phase 6 — State machine and recording
