@@ -21,6 +21,8 @@
       * Registers the testrig and vrchatrecal driver folders with vrpathreg
         (other registered folders with the same driver name are unregistered
         for the run and re-registered at stop).
+      * Adds a chaperone universe for the testrig HMD to chaperone_info.vrchap, so
+        SteamVR doesn't launch room setup (which blocks the dashboard).
       * Backs up the whole <config>\vrappconfig\ folder and sets "autolaunch": false
         in every *.vrappconfig, so SteamVR doesn't auto-launch the user's overlay
         apps (Desktop+, OVR Toolkit, AdvancedSettings, ...) in test mode.
@@ -536,6 +538,51 @@ function Get-RepoBuildProcesses {
     return , $list
 }
 
+# --- chaperone for the testrig universe ----------------------------------------------------
+# Without chaperone data for the HMD's tracking universe SteamVR launches steamvr_room_setup as
+# the scene app, and while it runs the dashboard ignores every request (IVROverlay::ShowDashboard,
+# the system button): the overlay tests can't open it. start adds a universe entry for testrig
+# (universe id 0x7E570001 = 2119630849, standing and seated zero at the raw origin, i.e. the same
+# identity raw-to-standing transform as without chaperone data, 2 x 2 m play area) to
+# chaperone_info.vrchap, which is backed up and restored byte-identically like the settings.
+$TestrigUniverseId = '2119630849'
+function Add-TestrigChaperone([string]$Path) {
+    $h = 2.43
+    $walls = @(
+        @(@(-1, 0, -1), @(-1, $h, -1), @(-1, $h, 1), @(-1, 0, 1)),
+        @(@(-1, 0, 1), @(-1, $h, 1), @(1, $h, 1), @(1, 0, 1)),
+        @(@(1, 0, 1), @(1, $h, 1), @(1, $h, -1), @(1, 0, -1)),
+        @(@(1, 0, -1), @(1, $h, -1), @(-1, $h, -1), @(-1, 0, -1)))
+    $bounds = ($walls | ForEach-Object {
+            '[ ' + (($_ | ForEach-Object { '[ ' + (($_ | ForEach-Object { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0}', $_) }) -join ', ') + ' ]' }) -join ', ') + ' ]'
+        }) -join ', '
+    $entry = '{ "collision_bounds" : [ ' + $bounds + ' ], "play_area" : [ 2, 2 ], ' +
+        '"seated" : { "translation" : [ 0, 0, 0 ], "yaw" : 0 }, ' +
+        '"standing" : { "translation" : [ 0, 0, 0 ], "yaw" : 0 }, ' +
+        '"time" : "' + [DateTime]::Now.ToString('ddd MMM dd HH:mm:ss yyyy', [Globalization.CultureInfo]::InvariantCulture) + '", ' +
+        '"universeID" : "' + $TestrigUniverseId + '" }'
+    if (Test-Path -LiteralPath $Path) {
+        $text = [IO.File]::ReadAllText($Path)
+        if ($text -match ('"universeID"\s*:\s*"' + $TestrigUniverseId + '"')) { return }
+        if ($text -match '"universes"\s*:\s*\[\s*\]') {
+            $new = [regex]::Replace($text, '"universes"\s*:\s*\[\s*\]', { param($m) '"universes" : [ ' + $entry + ' ]' }, 'None')
+        } elseif ($text -match '"universes"\s*:\s*\[') {
+            $rx = New-Object regex '"universes"\s*:\s*\['
+            $new = $rx.Replace($text, { param($m) '"universes" : [ ' + $entry + ',' }, 1)
+        } else {
+            throw "unexpected format of $Path (no universes array)"
+        }
+    } else {
+        $new = '{ "jsonid" : "chaperone_info", "universes" : [ ' + $entry + ' ], "version" : 5 }'
+    }
+    $check = $new | ConvertFrom-Json # throws if the result is not valid JSON
+    if (@($check.universes | Where-Object { $_.universeID -eq $TestrigUniverseId }).Count -ne 1) {
+        throw "could not add the testrig universe to $Path"
+    }
+    [IO.File]::WriteAllText($Path, $new, $Utf8NoBom)
+    Write-Info "chaperone for the testrig universe added to $Path"
+}
+
 function Test-PipeExists([string]$Name) {
     try { return @([IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -ieq "\\.\pipe\$Name" }).Count -gt 0 }
     catch { return $false }
@@ -809,6 +856,7 @@ function Invoke-Start {
         }
         Write-JsonFile $loc.Settings $settings
         Write-Info "test settings written to $($loc.Settings)"
+        Add-TestrigChaperone $loc.Chaperone
         $noAuto = Disable-AppAutolaunch $loc.AppConfig
         if ($noAuto.Count -gt 0) { Write-Info ("autolaunch disabled for the run: " + ($noAuto -join ', ')) }
 

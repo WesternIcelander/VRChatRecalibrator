@@ -169,13 +169,14 @@ What `start` does:
    headset or SlimeVR/Virtual Desktop driver is activated.
    `driver_vrchatrecal.data_dir` points to `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\data\`,
    which is emptied first (see "Driver data folder" below).
+   Adds a chaperone universe for the testrig HMD to `chaperone_info.vrchap` (see below).
    Sets `"autolaunch": false` in every `vrappconfig\*.vrappconfig` that has `true`, so SteamVR does
    not start the user's overlay apps (see below).
 5. `vrpathreg adddriver` for `build/testrig/testrig` and `build/package/vrchatrecal` (other
    registered folders whose manifest is named `testrig`/`vrchatrecal` are unregistered for the run).
 6. Starts `vrstartup.exe` and waits (vrprobe) until `testrig-hmd` is tracked, records the PIDs and
    start times of the SteamVR processes, then waits until the session has **settled** (≤ 60 s,
-   typically ~10 s after launch): `vrcompositor` running, no new SteamVR process for 5 s (room setup,
+   typically ~10 s after launch): `vrcompositor` running, no new SteamVR process for 5 s (dashboard
    web helpers), `testrig-left`/`-right` have their hand roles, the vrchatrecal pipe exists. It fails
    if `vrserver.txt` logs an `auto launch dashboard` line for this session or SteamVR started a child
    process outside the SteamVR folder (an auto-launched app). On failure it runs `stop` and exits 1.
@@ -214,9 +215,18 @@ Real SteamVR behaviour found in the first test-mode runs:
   also undoes the `last_launch_time` vrserver writes there, e.g. for room setup). Removing the
   manifests from `appconfig.json` would also work but that file is owned and rewritten by the Steam
   client while SteamVR starts.
-- SteamVR also launches `steamvr_room_setup` (the testrig universe has no chaperone; not an
-  autolaunch app, it comes with its `UnityCrashHandler64` child). Room setup can outlive a SteamVR that
-  quit during startup; it is in the script's SteamVR process list so it is closed with the run.
+- Without chaperone data for the HMD's tracking universe SteamVR launches `steamvr_room_setup`
+  (`-popupwindow`, a scene app, with a `UnityCrashHandler64` child). **While room setup runs, the
+  dashboard ignores every request**: `IVROverlay::ShowDashboard` (for our overlay and even for
+  `system.desktop.1`) and the system button are logged by the dashboard UI
+  (`[ShowDashboardOverlay] ... bOpenDashboard true` in `vrwebhelper_systemui.txt`) but nothing
+  happens; once closed (by the system button) the dashboard cannot be opened again, and
+  `IsActiveDashboardOverlay`/`IsOverlayVisible` stay false. Closing room setup made `show-dashboard`
+  work at once. So `start` adds a chaperone universe for testrig (`universeID` `2119630849` =
+  `0x7E570001`, standing and seated zero at the raw origin, i.e. the same identity raw-to-standing
+  transform apps saw before, 2 x 2 m play area) to `chaperone_info.vrchap` (backed up and restored
+  byte-identically); room setup is no longer launched. Room setup stays in the script's SteamVR
+  process list (it can outlive a SteamVR that quit during startup).
 - Every start of SteamVR makes the Steam client rewrite `<config>\config.vdf`,
   `steamapps.vrmanifest`, `appconfig.json` and `virtualgamepadinfo.txt` (same content in a
   start/stop cycle; these are Steam's files and normal SteamVR starts do the same, so they are not
