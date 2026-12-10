@@ -103,3 +103,13 @@ applied and the new pose submitted.
 | `submit_mode always\|on_change` | `on_change`: poses are only submitted when changed by a command (simulates drivers that only send on change) |
 
 PowerShell client: `Send-TestRig` in `tests/integration/lib/TestLib.ps1`.
+
+## vrprobe
+
+`build/bin/<Config>/vrprobe.exe` — an OpenVR `VRApplication_Background` app (never starts SteamVR)
+that prints JSON: `raw_to_standing` (3x4 row-major) and every device with serial, class, role,
+model, connection/validity/result and its pose in `raw` (`TrackingUniverseRawAndUncalibrated`)
+and `standing` (`TrackingUniverseStanding`) space, zero prediction, quaternion `[w,x,y,z]` with
+w ≥ 0. Usage: `vrprobe [devices] [--wait SERIAL,...|testrig] [--timeout SECONDS] [--out FILE]`.
+`--timeout` also retries `VR_Init` while vrserver starts. Exit codes: 0 ok, 1 usage,
+2 `VR_Init` failed, 3 `--wait` timed out (JSON still written).
