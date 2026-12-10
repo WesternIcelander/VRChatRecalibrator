@@ -8,8 +8,18 @@ $start = Get-TestModeStart
 $probe = Wait-ProbeMatchesPreset 'standing_tpose' 15
 $hmd = Find-ProbeDevice $probe 'testrig-hmd'
 Assert-True ($hmd.class -eq 'hmd') 'testrig-hmd is the HMD'
-Assert-True ((Find-ProbeDevice $probe 'testrig-left').role -eq 'left') 'testrig-left has the left hand role'
-Assert-True ((Find-ProbeDevice $probe 'testrig-right').role -eq 'right') 'testrig-right has the right hand role'
+# vrserver assigns controller roles (from Prop_ControllerRoleHint_Int32) asynchronously, shortly
+# after the devices are activated: right after start the probe can still report 'none'.
+$deadline = (Get-Date).AddSeconds(15)
+while ($true) {
+    try {
+        Assert-True ((Find-ProbeDevice $probe 'testrig-left').role -eq 'left') 'testrig-left has the left hand role'
+        Assert-True ((Find-ProbeDevice $probe 'testrig-right').role -eq 'right') 'testrig-right has the right hand role'
+        break
+    } catch { if ((Get-Date) -gt $deadline) { throw } }
+    Start-Sleep -Milliseconds 500
+    $probe = Invoke-VrProbe -Wait 'testrig'
+}
 Assert-True ((Find-ProbeDevice $probe 'testrig-hip').class -eq 'tracker') 'testrig-hip is a tracker'
 Write-Host "  raw_to_standing: [$($probe.raw_to_standing -join ', ')]"
 

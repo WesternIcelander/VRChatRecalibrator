@@ -45,9 +45,11 @@ if (-not $NoBuild) {
     if ($LASTEXITCODE -ne 0) { Write-Host 'build failed' -ForegroundColor Red; exit 1 }
 }
 
-$tests = @(Get-ChildItem (Join-Path $RepoRoot 'tests\integration') -Filter '[0-9][0-9]_*.ps1' | Sort-Object Name)
+$tests = @(Get-ChildItem (Join-Path $RepoRoot 'tests\integration') -Filter '*.ps1' | Where-Object { $_.Name -match '^\d\d_' } | Sort-Object Name)
+if ($tests.Count -eq 0) { Write-Host 'no tests found' -ForegroundColor Red; exit 1 }
 if ($Filter.Count -gt 0) {
     $tests = @($tests | Where-Object { $n = $_.Name; @($Filter | Where-Object { $n -like $_ }).Count -gt 0 })
+    if ($tests.Count -eq 0) { Write-Host "no tests match $($Filter -join ', ')" -ForegroundColor Red; exit 1 }
 }
 
 $startArgs = @('start', '-Config', $Config)

@@ -101,6 +101,7 @@ applied and the new pose submitted.
 | `create_devices` | create every device not created yet |
 | `lose_tracking <serial> [on\|off]` | `on`: `poseIsValid=false`, `TrackingResult_Running_OutOfRange`; `off`: back to OK |
 | `submit_mode always\|on_change` | `on_change`: poses are only submitted when changed by a command (simulates drivers that only send on change) |
+| `quit` | asks vrserver to shut SteamVR down gracefully (`VREvent_DriverRequestedQuit`); used by `steamvr-test.ps1 stop` |
 
 PowerShell client: `Send-TestRig` in `tests/integration/lib/TestLib.ps1`.
 
@@ -172,10 +173,37 @@ What `start` does:
    and start times of the SteamVR processes. On failure it runs `stop` and exits 1.
 
 What `stop` does (also after failed tests): closes only this session's SteamVR processes (the
-recorded `vrserver` and everything started during its lifetime; graceful close of `vrmonitor`
-first, then terminate), `vrpathreg removedriver` for both folders (re-adds temporarily removed
-ones), restores the backed-up files byte-identically and verifies hashes and registrations. If
-anything is off it keeps `state.json` and exits 1; otherwise the backups move to `last-run\`.
+recorded `vrserver` and everything started during its lifetime): gracefully first with the
+testrig pipe command `quit` (falls back to closing the `vrmonitor` window), then terminates what
+is left after ~30 s. It then watches for 10 s for a relaunched SteamVR (see below) and closes that
+too. Then `vrpathreg removedriver` for both folders (re-adds temporarily removed ones), restores the
+backed-up files byte-identically and verifies hashes and registrations. If anything is off it
+keeps `state.json` and exits 1; otherwise the backups move to `last-run\`.
+
+Real SteamVR behaviour found in the first test-mode runs:
+
+- Closing the `vrmonitor` window (`CloseMainWindow`) only quits SteamVR while it is still starting;
+  once it is up, the window just closes and SteamVR keeps running. `stop` therefore asks the testrig
+  driver to send `VREvent_DriverRequestedQuit` (`VendorSpecificEvent`), which makes vrserver shut
+  down gracefully ("[vrserver] Graceful exit" in `vrserver.txt`): every driver's `Cleanup` runs
+  (vrchatrecal logs `hooks: removed (N pose calls seen)` while other drivers are still loaded) and
+  apps get `VREvent_Quit`. A killed vrserver never runs `Cleanup`.
+- SteamVR in test mode still auto-launches the user's overlay apps (e.g. OVR Toolkit, Desktop+,
+  OpenVR-AdvancedSettings) and `steamvr_room_setup` (the testrig universe has no chaperone). They
+  exit with SteamVR, except room setup, which can outlive a SteamVR that quit during startup; it
+  is in the script's SteamVR process list so it is closed with the run.
+- An auto-launched app that is still starting while SteamVR quits calls `VR_Init`, which starts a
+  **new** SteamVR. If the settings are not restored yet, that SteamVR runs in test mode (testrig and
+  vrchatrecal loaded, every other driver disabled) and writes the test settings back into
+  `steamvr.vrsettings` while running and when it exits (it also records the testrig HMD as
+  `LastKnown` HMD). `stop` waits for 10 s after the quit and adopts any SteamVR process started since
+  the quit into the run (state file), closes it the same way and only then restores the files.
+  If such a SteamVR is ever left running, close it and run `steamvr-test.ps1 stop` again
+  afterwards (`state.json` is kept until a clean restore).
+- vrserver writes `steamvr.vrsettings` during every test-mode run (GPU speed, `LastKnown` HMD), so
+  the byte-identical restore after the processes have exited is required, not just a precaution.
+- Controller roles (`GetControllerRoleForTrackedDeviceIndex`) are assigned a moment after the
+  devices are activated; right after `start` vrprobe may still report `none` (01 waits for them).
 
 Tests are PowerShell scripts that throw on failure; helpers are in
 `tests/integration/lib/TestLib.ps1` (`Send-TestRig`, `Invoke-VrProbe`, `Wait-ProbeMatchesPreset`,

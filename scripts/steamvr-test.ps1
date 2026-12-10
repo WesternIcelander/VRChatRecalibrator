@@ -85,7 +85,9 @@ $OpenVrPaths = Join-Path $env:LOCALAPPDATA 'openvr\openvrpaths.vrpath'
 # Every SteamVR executable; any of these running means SteamVR is in use.
 $SteamVrProcessNames = @('vrserver', 'vrmonitor', 'vrcompositor', 'vrdashboard', 'vrwebhelper',
     'vrstartup', 'vrserverhelper', 'vrprismhost', 'vrservice', 'vrurlhandler', 'overlay_viewer',
-    'restarthelper', 'vrcmd')
+    'restarthelper', 'vrcmd', 'steamvr_room_setup')
+# (steamvr_room_setup: SteamVR launches room setup in test mode because the testrig tracking
+# universe has no chaperone; it does not always exit with SteamVR.)
 
 $TrackerRoles = [ordered]@{
     'testrig-hip'         = 'TrackerRole_Waist'
@@ -246,20 +248,63 @@ function Load-State {
 
 # --- stop ------------------------------------------------------------------
 
+# Closes this run's SteamVR, then watches for a relaunch before the settings are restored:
+# SteamVR auto-launches the user's overlay apps (OVR Toolkit, Desktop+, AdvancedSettings, ...)
+# even in test mode, and one that is still starting while SteamVR quits calls VR_Init, which
+# starts a new SteamVR. That SteamVR still reads the test settings (testrig + vrchatrecal
+# loaded, other drivers disabled) and writes them back to steamvr.vrsettings when it exits,
+# so it is part of this run: it is recorded in the state file and closed the same way.
 function Stop-OurSteamVr($State) {
+    for ($round = 0; $round -lt 4; $round++) {
+        $quitAtUtc = [DateTime]::UtcNow
+        if (-not (Stop-OurSteamVrOnce $State)) { return }
+        $relaunched = @()
+        $deadline = (Get-Date).AddSeconds(10)
+        while ((Get-Date) -lt $deadline) {
+            $relaunched = @((Get-SteamVrProcesses) | Where-Object { $_.StartUtc -and $_.StartUtc -ge $quitAtUtc.AddSeconds(-1) })
+            if ($relaunched.Count -gt 0) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($relaunched.Count -eq 0) { return }
+        # Give the new vrserver a moment to appear, then adopt everything started since the quit.
+        Start-Sleep -Seconds 3
+        $relaunched = @((Get-SteamVrProcesses) | Where-Object { $_.StartUtc -and $_.StartUtc -ge $quitAtUtc.AddSeconds(-1) })
+        Write-Warn ("SteamVR was relaunched while quitting (by an app it had auto-launched); closing it too: " +
+            (($relaunched | ForEach-Object { "$($_.Name)($($_.Id))" }) -join ', '))
+        $list = @($State.processes)
+        foreach ($p in $relaunched) { $list += [pscustomobject]@{ name = $p.Name; id = $p.Id; startUtcTicks = $p.StartUtc.Ticks } }
+        Set-Prop $State 'processes' $list
+        Save-State $State
+    }
+    throw 'SteamVR keeps being relaunched after quitting'
+}
+
+# Returns $true if processes of this run were running (and are closed now).
+function Stop-OurSteamVrOnce($State) {
     $ours = Get-OurProcesses $State
-    if ($ours.Count -eq 0) { Write-Info 'no SteamVR process from this run is running'; return }
+    if ($ours.Count -eq 0) { Write-Info 'no SteamVR process from this run is running'; return $false }
     Write-Info ("closing SteamVR processes started by this run: " + (($ours | ForEach-Object { "$($_.Name)($($_.Id))" }) -join ', '))
 
-    # Graceful: closing the SteamVR status window (vrmonitor) shuts SteamVR down.
-    foreach ($p in $ours | Where-Object { $_.Name -eq 'vrmonitor' }) {
-        try { [void]$p.Process.CloseMainWindow() } catch { }
+    # Graceful: the testrig driver asks vrserver to quit (VREvent_DriverRequestedQuit), so every
+    # driver's Cleanup runs and apps (also overlays SteamVR auto-launched) get VREvent_Quit.
+    # Closing the vrmonitor window only works while SteamVR is still starting up.
+    $serverUp = { @((Get-OurProcesses $State) | Where-Object { $_.Name -eq 'vrserver' }).Count -gt 0 }
+    if (& $serverUp) {
+        if (Send-TestRigQuit) { Write-Info 'asked SteamVR to quit (testrig quit)' }
+        else {
+            foreach ($p in $ours | Where-Object { $_.Name -eq 'vrmonitor' }) {
+                try { [void]$p.Process.CloseMainWindow() } catch { }
+            }
+        }
     }
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline) {
-        if (@(Get-OurProcesses $State | Where-Object { $_.Name -eq 'vrserver' }).Count -eq 0) { break }
+        if (-not (& $serverUp)) { break }
         Start-Sleep -Milliseconds 500
     }
+    # vrmonitor, vrcompositor etc. exit shortly after vrserver.
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline -and (Get-OurProcesses $State).Count -gt 0) { Start-Sleep -Milliseconds 300 }
     # Whatever is left (or everything, if the graceful close did nothing): terminate.
     $left = Get-OurProcesses $State
     if ($left.Count -gt 0) {
@@ -277,6 +322,27 @@ function Stop-OurSteamVr($State) {
     }
     # Files are released a moment after the processes exit.
     Start-Sleep -Milliseconds 500
+    return $true
+}
+
+# Sends 'quit' to the testrig pipe. Returns $true if testrig acknowledged it.
+function Send-TestRigQuit {
+    try {
+        $pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', 'VRChatRecalibratorTestRig',
+            [System.IO.Pipes.PipeDirection]::InOut)
+        try {
+            $pipe.Connect(2000)
+            $enc = New-Object System.Text.UTF8Encoding($false)
+            $w = New-Object System.IO.StreamWriter($pipe, $enc)
+            $w.NewLine = "`n"; $w.AutoFlush = $true
+            $r = New-Object System.IO.StreamReader($pipe, $enc)
+            $w.WriteLine('quit')
+            return ("$($r.ReadLine())" -eq 'ok')
+        } finally { $pipe.Dispose() }
+    } catch {
+        Write-Warn "testrig quit failed: $_"
+        return $false
+    }
 }
 
 function Restore-File([string]$Target, [string]$Backup, [bool]$Existed) {
