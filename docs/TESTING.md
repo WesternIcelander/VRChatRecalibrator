@@ -951,3 +951,48 @@ check although the quit was graceful. SteamVR moves `vrserver.txt` to `vrserver.
 it has grown large at a SteamVR start, so counting `[vrserver] Graceful exit` lines in
 `vrserver.txt` before and after a restart could go down. The test now counts those lines by
 timestamp in both files (`Get-GracefulExitCount -Since`).
+
+## Checkpoint A: real hardware (10.1–10.5, 2026-12-10)
+
+Setup: Meta Quest 3 through Virtual Desktop (SteamVR driver `VirtualDesktop`, HMD
+`oculus.1PASH5D1P17365`), Quest 3 Touch controllers, 8 SlimeVR trackers (waist, chest,
+knees, feet, both elbows), OVR Advanced Settings, Desktop+, OVR Toolkit. Debug build
+installed with `vrpathreg adddriver` from `%LOCALAPPDATA%\VRChatRecalibrator\dev\vrchatrecal`
+(a copy, so rebuilding doesn't fight over a DLL that vrserver has loaded).
+`activateMultipleDrivers` was already true.
+
+- **Load order / HMD selection (10.1):** `VirtualDesktop` still loads before
+  vrchatrecal despite our `loadPriority` 10000. vrchatrecal loads before `slimevr`.
+  SteamVR keeps using the Quest as the HMD ("Using existing HMD
+  oculus.1PASH5D1P17365").
+- **Virtual Desktop hooks the same functions:** it hooks
+  `IVRServerDriverHost_006::TrackedDevicePoseUpdated` and the four `IVRDriverInput_005`
+  functions, and it installs those hooks *after* ours, during device activation. The
+  hook-chain check logs this and reports our pose hook as `innermost`. VD runs first and
+  ours runs last before vrserver, which is the order replay needs (see 9.2). Recording
+  and replay both see poses after VD's processing, so they are consistent.
+- **Devices:** HMD at about 120 Hz, controllers at about 120 Hz, SlimeVR trackers at
+  about 380 Hz. SlimeVR trackers report role hint `optout`; the snapshot keys on
+  serial, so that doesn't matter. VD's hand-tracking devices `HANDL`/`HANDR` exist as
+  controllers but are disconnected and invalid while Touch controllers are in use. The
+  recording skips them, and status lists them as "not in snapshot".
+- **Trigger detection (10.1, 10.5):** available. The Touch controllers create their
+  `/input/trigger/value` components after our hooks are in, so the left and right
+  mapping is correct (`1PASH5D1P17365_Controller_Left` and `_Right`).
+- **Tracking while idle (10.2):** the user noticed no difference.
+- **Recording (10.3):** 11 devices, headset height 1.76 m, hands at x = −0.94 / +0.91 m
+  (span 1.85 m) and y ≈ 1.63 m, elbows at x ≈ ±0.43 m and y ≈ 1.57 m, feet at y ≈ 0.01–0.02 m.
+- **Replay seated (10.4):** heading from forward (1.2°), anchored under the real head
+  (raw y 1.07 m). The user confirmed in the mirror: standing T-pose at full height under
+  the head, and real tracking back after the 20 s timer.
+- **Space drag (10.4):** the user dragged the play space up by 1.83 m in OVR Advanced
+  Settings. The driver followed the floor within about 0.1 s steps while the drag was
+  in progress. Status and the overlay warned "+1.83 m vertically from the saved
+  chaperone". The replayed T-pose stood on the dragged floor at the recorded height, as
+  the user confirmed.
+- **Trigger end (10.5):** both triggers were released at activation. Fake mode ended
+  1.1 s after the first full pull. In between, the left trigger dipped to 0.78 during
+  the 300 ms confirm, below the 0.80 threshold, which restarted the confirm once. It
+  works, but a firm, not full, pull on Quest controllers hovers around 0.8. Lowering
+  `trigger_threshold` to about 0.7 would be more forgiving.
+- Nothing failed; the plan needs no changes.
