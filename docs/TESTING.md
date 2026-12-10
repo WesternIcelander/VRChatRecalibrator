@@ -409,7 +409,7 @@ receiving the replayed poses of the snapshot devices (on the device driver's hos
 nothing for the device outside the snapshot; after `cancel` each replayed device received exactly
 its last real `DriverPose_t` (byte-identical) and nothing after that.
 
-Integration test `tests/integration/06_record.ps1` (6.3, not yet run): `standing_tpose` →
+Integration test `tests/integration/06_record.ps1` (6.3): `standing_tpose` →
 `ipc_cli record` (1 s countdown shown in status, second `record` refused) → `snapshot.json` in the
 test data folder has all 11 serials with class/role, `heading_source` forward, `headset_height` =
 the headset's standing height, and every device at its preset raw pose moved to the floor under the

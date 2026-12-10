@@ -145,7 +145,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 
 - [x] **6.1** `state_machine.*`: IDLE / ARMED / ACTIVE / RECORDING with all timers and refusals from the state machine section, driven from `RunFrame`, every transition logged. Unit tests with a fake clock.
 - [x] **6.2** `recorder.*`: countdown, collect world poses of all connected valid devices for `record_window_ms`, average, build frame `S`, compute `headset_height`, save snapshot. Refuse without HMD or without a floor transform; skip devices with too few samples and log them.
-- [ ] **6.3** Integration test: testrig `standing_tpose` → `ipc_cli record` → `snapshot.json` matches the preset's known geometry within tolerance, every testrig serial present, previous snapshot kept as `.prev`.
+- [x] **6.3** Integration test: testrig `standing_tpose` → `ipc_cli record` → `snapshot.json` matches the preset's known geometry within tolerance, every testrig serial present, previous snapshot kept as `.prev`.
 
 ### Phase 7 — Replay
 
