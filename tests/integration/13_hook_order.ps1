@@ -20,7 +20,22 @@
 # IVRDriverInput_004) or already hooked by someone else are not hooked.
 
 function Get-HookStatus { return (Invoke-IpcCli @('--no-vr', 'status')).Response.status.hooks }
-function Get-GracefulExitCount { return @(Get-Content (Join-Path (Get-SteamVrLogDir) 'vrserver.txt') | Where-Object { $_ -match '\[vrserver\] Graceful exit' }).Count }
+# "[vrserver] Graceful exit" lines logged since $Since (local time). vrserver.txt is moved to
+# vrserver.previous.txt when it grows large at a SteamVR start, so both files are read and the
+# lines are selected by their timestamp (a plain count of vrserver.txt drops after a rotation).
+function Get-GracefulExitCount([DateTime]$Since = [DateTime]::MinValue) {
+    $n = 0
+    foreach ($f in @('vrserver.previous.txt', 'vrserver.txt')) {
+        $p = Join-Path (Get-SteamVrLogDir) $f
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        foreach ($l in @(Get-Content -LiteralPath $p | Where-Object { $_ -match '\[vrserver\] Graceful exit' })) {
+            $t = [DateTime]::MinValue
+            if ($l.Length -ge 28 -and [DateTime]::TryParseExact($l.Substring(0, 28), 'ddd MMM dd yyyy HH:mm:ss.fff',
+                    [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$t) -and $t -ge $Since) { $n++ }
+        }
+    }
+    return $n
+}
 function Get-LogMatches($Log, [string]$Pattern) { return @($Log | Where-Object { $_ -match $Pattern }).Count }
 
 # testhook's calibration offset applied to a world pose @{ position; rotation }.
@@ -123,12 +138,12 @@ $snap = Start-Replay
 Assert-Pose (Get-SnapPose $snap 'testrig-hip') $st['testrig-hip'] 'A: snapshot hip = uncalibrated pose' -PosTol 2e-3 -RotTol 1e-4
 Wait-ReplayedAs $snap $lb['testrig-hmd'].position ([Math]::PI) { param($s, $ideal) if ($trackers -contains $s) { Get-Offset $ideal } else { $ideal } } 'A: replayed trackers offset by testhook'
 Invoke-IpcCli @('--no-vr', 'cancel') | Out-Null
-$graceful = Get-GracefulExitCount
+$gracefulSince = Get-Date
 
 # --- B: testhook after vrchatrecal, hooking 6 s after its Init
 Restart-TestMode -TestrigSettings @{ device_creation_delay_ms = 3000 } -TestHook -TestHookSettings @{ loadPriority = -10; pose_hook_delay_ms = 6000 }
 $start = Get-TestModeStart
-Assert-True ((Get-GracefulExitCount) -gt $graceful) 'A: SteamVR exited gracefully (vrserver.txt) with both hooks installed'
+Assert-True ((Get-GracefulExitCount $gracefulSince) -ge 1) 'A: SteamVR exited gracefully (vrserver.txt) with both hooks installed'
 $h = Wait-DriverStatus { param($s) $s.hooks.order -eq 'innermost' } 20 'B: order innermost after testhook hooked'
 Write-Host "    B: order $($h.hooks.order), after [$($h.hooks.hooked_after -join ', ')]"
 Assert-True (@($h.hooks.hooked_after) -contains 'driver_testhook.dll') 'B: hooked_after has driver_testhook.dll'
@@ -140,12 +155,12 @@ Assert-True ((Get-LogMatches $log 'hook chain: IVRServerDriverHost_006::TrackedD
 Restart-TestMode -TestrigSettings @{ device_creation_delay_ms = 3000 } -TestHook -TestHookSettings @{ loadPriority = 20000; lazy_hook = $false; pose_hook_delay_ms = 6000 }
 $start = Get-TestModeStart
 $h = Wait-DriverStatus { param($s) $s.hooks.order -eq 'innermost' } 20 'D: order innermost after testhook hooked over ours'
-$graceful = Get-GracefulExitCount
+$gracefulSince = Get-Date
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path (Get-RepoRoot) 'scripts\steamvr-test.ps1') stop | Out-Host
 Assert-True ($LASTEXITCODE -eq 0) 'D: steamvr-test stop'
 $log = Get-DriverLogLines $start
 $th = @(Get-TestHookLogLines)
 Assert-True ((Get-LogMatches $log 'hooks: removed \d+, left 1 installed as pass-through because another hook was installed over ours: IVRServerDriverHost_006::TrackedDevicePoseUpdated \(hooked over by driver_testhook.dll\); DLL pinned') -eq 1) "D: driver.log: hook left in place, DLL pinned: $(@($log | Where-Object { $_ -match 'hooks: (removed|left)' }) -join ' | ')"
 Assert-True ((Get-LogMatches $th 'cleanup done') -eq 1) 'D: testhook cleaned up after us'
-Assert-True ((Get-GracefulExitCount) -gt $graceful) 'D: SteamVR exited gracefully (vrserver.txt)'
+Assert-True ((Get-GracefulExitCount $gracefulSince) -ge 1) 'D: SteamVR exited gracefully (vrserver.txt)'
 Restart-TestMode

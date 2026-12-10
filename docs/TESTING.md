@@ -932,3 +932,22 @@ driver refuses `activate` (`ipc_cli activate` exit 3, checked by `05_ipc_status`
 the Release overlay rejects `--test-click` in VR mode (exit code 1, usage error; checked by hand).
 Note: `build/package/vrchatrecal/` is shared by both configurations and holds whatever was built
 last; the zip is assembled right after a Release `package` build.
+
+## Full regression (13.3)
+
+Run on 2026-12-10 with the release package (the same Release binaries as
+`build/vrchatrecal-0.1.0.zip`) and with a Debug build:
+
+- Unit tests (`ctest`): pass in Debug and Release.
+- `run-integration.ps1 -Config Release`: all pass. `07_replay` (debug-only `activate`) and
+  `12_overlay` (debug-only `--test-click`) skip cleanly; Release still covers recording (`06`),
+  arm + dashboard + triggers/timer (`09`, `16`, `17`), replay geometry (`16`, `17`, `18`), the
+  refused `activate` (`05`), hook coexistence/failures (`13`, `14`) and the driver-started overlay
+  with a real dashboard close and trigger end (`18`).
+- `run-integration.ps1 -Config Debug`: all pass.
+
+Found in the first Release run: `13_hook_order` scenario A failed its "SteamVR exited gracefully"
+check although the quit was graceful. SteamVR moves `vrserver.txt` to `vrserver.previous.txt` when
+it has grown large at a SteamVR start, so counting `[vrserver] Graceful exit` lines in
+`vrserver.txt` before and after a restart could go down. The test now counts those lines by
+timestamp in both files (`Get-GracefulExitCount -Since`).
