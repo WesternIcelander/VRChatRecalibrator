@@ -2,15 +2,23 @@
 //
 // Usage:
 //   vrprobe [devices] [--wait SERIAL[,SERIAL...]] [--timeout SECONDS] [--out FILE]
+//   vrprobe show-dashboard KEY [--timeout SECONDS] [--out FILE]
+//   vrprobe overlay KEY [--png FILE] [--timeout SECONDS] [--out FILE]
 //
 //   devices      (default) device list + poses
+//   show-dashboard KEY
+//                open the SteamVR dashboard on overlay KEY (IVROverlay::ShowDashboard)
+//                and wait (up to --timeout, at least 3 s) until it is the active
+//                dashboard overlay
+//   overlay KEY  overlay state; --png saves its image (GetOverlayImageData, RGBA) as PNG
 //   --wait       wait until these serials are connected with a valid pose
 //                ("testrig" = all eleven testrig devices)
 //   --timeout    seconds to retry VR_Init (vrserver starting up) and to wait
 //                for --wait devices (default 0: one attempt, no waiting)
 //   --out        write the JSON to FILE (UTF-8) instead of stdout
 //
-// Never starts SteamVR (VRApplication_Background fails if vrserver isn't running).
+// Never starts SteamVR (VRApplication_Background fails if vrserver isn't running). The
+// overlay commands then re-initialise as VRApplication_Overlay (IVROverlay needs it).
 //
 // Output:
 //   { "ok": true, "error": "",
@@ -22,17 +30,23 @@
 //                    "standing": { "position": [x,y,z], "rotation": [w,x,y,z] } } ] }
 //   "raw" = TrackingUniverseRawAndUncalibrated, "standing" = TrackingUniverseStanding,
 //   both with zero prediction. Quaternions are normalised with w >= 0.
-// Exit codes: 0 ok, 1 usage, 2 VR_Init failed, 3 --wait timed out (JSON still printed).
+// Overlay commands print { "ok", "error", "key", "found", "visible", "dashboard_visible",
+//   "active_dashboard_overlay", "texture_size": [w,h] or null, "image": { "width", "height",
+//   "png", "error" } (overlay --png only) }.
+// Exit codes: 0 ok, 1 usage, 2 VR_Init failed, 3 --wait / show-dashboard timed out (JSON
+// still printed), 4 overlay not found or its image couldn't be read/saved.
 #include <windows.h>
 
 #include <openvr.h>
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -40,6 +54,7 @@
 #include <thread>
 #include <vector>
 
+#include "png_writer.h"
 #include "version.h"
 
 using nlohmann::json;
@@ -209,8 +224,75 @@ void Usage()
     std::fprintf(stderr,
                  "vrprobe %s\n"
                  "usage: vrprobe [devices] [--wait SERIAL[,SERIAL...]|testrig] "
-                 "[--timeout SECONDS] [--out FILE]\n",
+                 "[--timeout SECONDS] [--out FILE]\n"
+                 "       vrprobe show-dashboard KEY [--timeout SECONDS] [--out FILE]\n"
+                 "       vrprobe overlay KEY [--png FILE] [--timeout SECONDS] [--out FILE]\n",
                  vrcr::Version());
+}
+
+// --- overlay commands ---
+
+const char* OverlayErrorName(vr::EVROverlayError e) { return vr::VROverlay()->GetOverlayErrorNameFromEnum(e); }
+
+// State of overlay `key`; *handle = its handle (invalid if not found).
+json OverlayState(const std::string& key, vr::VROverlayHandle_t* handle)
+{
+    vr::IVROverlay* ov = vr::VROverlay();
+    *handle = vr::k_ulOverlayHandleInvalid;
+    const vr::EVROverlayError e = ov->FindOverlay(key.c_str(), handle);
+    const bool found = e == vr::VROverlayError_None && *handle != vr::k_ulOverlayHandleInvalid;
+    json j = {{"ok", found},
+              {"error", found ? std::string() : std::string("FindOverlay: ") + OverlayErrorName(e)},
+              {"key", key},
+              {"found", found},
+              {"visible", false},
+              {"dashboard_visible", ov->IsDashboardVisible()},
+              {"active_dashboard_overlay", false},
+              {"texture_size", nullptr}};
+    if (found) {
+        j["visible"] = ov->IsOverlayVisible(*handle);
+        j["active_dashboard_overlay"] = ov->IsActiveDashboardOverlay(*handle);
+        uint32_t w = 0, h = 0;
+        if (ov->GetOverlayTextureSize(*handle, &w, &h) == vr::VROverlayError_None) {
+            j["texture_size"] = {w, h};
+        }
+    }
+    return j;
+}
+
+// Reads the overlay's image (RGBA) and saves it as PNG.
+json SaveOverlayImage(vr::VROverlayHandle_t handle, const std::string& pngPath, bool& ok)
+{
+    ok = false;
+    vr::IVROverlay* ov = vr::VROverlay();
+    uint32_t w = 0, h = 0;
+    vr::EVROverlayError e = ov->GetOverlayImageData(handle, nullptr, 0, &w, &h);
+    json j = {{"width", w}, {"height", h}, {"png", pngPath}, {"error", ""}};
+    if ((e != vr::VROverlayError_None && e != vr::VROverlayError_ArrayTooSmall) || w == 0 || h == 0) {
+        j["error"] = std::string("GetOverlayImageData (size): ") + OverlayErrorName(e);
+        return j;
+    }
+    std::vector<uint8_t> buf(static_cast<std::size_t>(w) * h * 4);
+    e = ov->GetOverlayImageData(handle, buf.data(), static_cast<uint32_t>(buf.size()), &w, &h);
+    j["width"] = w;
+    j["height"] = h;
+    if (e != vr::VROverlayError_None) {
+        j["error"] = std::string("GetOverlayImageData: ") + OverlayErrorName(e);
+        return j;
+    }
+    std::string err;
+    std::wstring wide(pngPath.size() + 1, L'\0');
+    wide.resize(static_cast<std::size_t>(
+        MultiByteToWideChar(CP_UTF8, 0, pngPath.c_str(), -1, wide.data(), static_cast<int>(wide.size()))));
+    if (!wide.empty() && wide.back() == L'\0') {
+        wide.pop_back();
+    }
+    if (!vrcr::WritePngRgba(std::filesystem::path(wide), buf.data(), w, h, w * 4, &err)) {
+        j["error"] = err;
+        return j;
+    }
+    ok = true;
+    return j;
 }
 
 } // namespace
@@ -220,10 +302,18 @@ int main(int argc, char** argv)
     std::vector<std::string> wait;
     double timeout = 0;
     std::string outPath;
+    std::string command = "devices";
+    std::string overlayKey;
+    std::string pngPath;
 
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "devices") {
+        } else if ((a == "show-dashboard" || a == "overlay") && i + 1 < argc) {
+            command = a;
+            overlayKey = argv[++i];
+        } else if (a == "--png" && i + 1 < argc) {
+            pngPath = argv[++i];
         } else if (a == "--wait" && i + 1 < argc) {
             std::stringstream ss(argv[++i]);
             std::string s;
@@ -264,6 +354,62 @@ int main(int argc, char** argv)
               {"devices", json::array()}},
              outPath);
         return 2;
+    }
+
+    if (command != "devices") {
+        // vrserver is running (the Background init succeeded): switch to an
+        // overlay app, which IVROverlay::ShowDashboard / image reads need.
+        vr::VR_Shutdown();
+        if (!vr::VR_Init(&err, vr::VRApplication_Overlay)) {
+            Emit({{"ok", false},
+                  {"error", std::string("VR_Init(Overlay) failed: ") +
+                                vr::VR_GetVRInitErrorAsEnglishDescription(err)},
+                  {"init_error", static_cast<int>(err)}},
+                 outPath);
+            return 2;
+        }
+        vr::VROverlayHandle_t handle = vr::k_ulOverlayHandleInvalid;
+        json j;
+        int orc = 0;
+        if (command == "show-dashboard") {
+            vr::VROverlay()->ShowDashboard(overlayKey.c_str());
+            const auto until = Clock::now() + std::chrono::milliseconds(
+                                                  static_cast<long long>(std::max(timeout, 3.0) * 1000));
+            for (;;) {
+                j = OverlayState(overlayKey, &handle);
+                if (j["found"].get<bool>() && j["active_dashboard_overlay"].get<bool>() &&
+                    j["dashboard_visible"].get<bool>()) {
+                    break;
+                }
+                if (Clock::now() >= until) {
+                    j["ok"] = false;
+                    if (j["error"] == "") {
+                        j["error"] = "timed out waiting for the dashboard to show the overlay";
+                    }
+                    orc = j["found"].get<bool>() ? 3 : 4;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        } else {
+            j = OverlayState(overlayKey, &handle);
+            if (!j["found"].get<bool>()) {
+                orc = 4;
+            } else if (!pngPath.empty()) {
+                bool ok = false;
+                j["image"] = SaveOverlayImage(handle, pngPath, ok);
+                if (!ok) {
+                    j["ok"] = false;
+                    j["error"] = j["image"]["error"];
+                    orc = 4;
+                }
+            }
+        }
+        vr::VR_Shutdown();
+        if (Emit(j, outPath) != 0) {
+            return 1;
+        }
+        return orc;
     }
 
     json snap;
