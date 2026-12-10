@@ -569,7 +569,7 @@ only (through the `_003` shim): activation with both held → still ACTIVE after
 each trigger alone → ACTIVE; both pulled and let go after 150 ms → ACTIVE; both held → IDLE (triggers)
 after ≥ 0.3 s, replay stopped; timer mode with both pulled → IDLE (timer) after `timer_seconds`.
 
-Integration test `tests/integration/09_triggers.ps1` (8.4, not yet run): restarts test mode with
+Integration test `tests/integration/09_triggers.ps1` (8.4): restarts test mode with
 `device_creation_delay_ms = 3000` unless trigger detection is already available (after `08` it is);
 mapping (status `left`/`right` follow `testrig-left`/`-right`, driver.log roles); arm + dashboard
 close in triggers mode with both triggers held → no end; released, each trigger alone, one below the
