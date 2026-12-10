@@ -3,7 +3,10 @@
 add_executable(unit_tests
     test_main.cpp
     test_version.cpp
-    test_pose_math.cpp)
+    test_pose_math.cpp
+    test_config.cpp
+    test_snapshot.cpp
+    temp_dir.h)
 target_link_libraries(unit_tests PRIVATE
     vrcr_common vrcr_options doctest)
 
