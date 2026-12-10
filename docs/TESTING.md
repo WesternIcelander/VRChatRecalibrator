@@ -320,7 +320,16 @@ headset tilted more than 45° is logged as a warning. Success is logged as
   `hooks::Uninstall`). The held anchor is a single-writer sequence lock.
 - Twice a second during ACTIVE the controller re-checks the serial → index mapping; a snapshot
   device that appears later is added by re-publishing the table (heading and held anchor kept).
-- Leaving ACTIVE (any cause) unpublishes the table: `replay: stopped (<cause>)`.
+- Re-submission (7.2): every `RunFrame` while ACTIVE, each replayed device whose driver hasn't
+  submitted for 4 ms (drivers that only send on change) and wasn't re-submitted in the last 4 ms
+  gets its current replayed pose (`replay::CurrentReplayedPose`, anchor from the latest headset
+  pose) through `hooks::SubmitPoseUnprocessed` on the host object the device's own driver used
+  (`pose_state::HostOf`). That call runs with the detour depth raised, so the detour neither stores
+  nor substitutes it (`pose_state` keeps only real poses).
+- Leaving ACTIVE (any cause, also `Cleanup`) unpublishes the table, waits up to 5 ms for detours
+  still running (one may have loaded the table just before), then re-submits each replayed
+  device's latest real pose once the same way:
+  `replay: stopped (<cause>), real poses re-submitted for N devices`.
 - Arm/activate are refused without an active pose hook, a floor transform or a headset.
 
 Heading note: in the `lying_side` preset the headset's forward (+X) and up (+Z) vectors are both
@@ -334,3 +343,7 @@ snapshot device (heading 180° from the up vector, anchor under the real headset
 recorded height), a device not in the snapshot passes through, the anchor follows the headset and
 is held while it reports invalid poses with a garbage position, `cancel` and timer mode bring
 real poses back, fixed heading 90° turns the T-pose to face −X.
+Re-submission offline check: with the fake device driver paused during ACTIVE, the fake host keeps
+receiving the replayed poses of the snapshot devices (on the device driver's host object) and
+nothing for the device outside the snapshot; after `cancel` each replayed device received exactly
+its last real `DriverPose_t` (byte-identical) and nothing after that.

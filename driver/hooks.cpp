@@ -388,4 +388,30 @@ unsigned long long PoseCallCount() noexcept
     return g_poseCalls.load(std::memory_order_relaxed);
 }
 
+void SubmitPoseUnprocessed(vr::IVRServerDriverHost* host, uint32_t index, const vr::DriverPose_t& pose) noexcept
+{
+    if (!host) {
+        return;
+    }
+    // Depth > 0 makes every DetourGuard on this thread inactive.
+    ++t_detourDepth;
+    try {
+        host->TrackedDevicePoseUpdated(index, pose, sizeof pose);
+    } catch (...) {
+    }
+    --t_detourDepth;
+}
+
+bool WaitForDetours(int maxMs) noexcept
+{
+    const ULONGLONG deadline = GetTickCount64() + static_cast<ULONGLONG>(maxMs < 0 ? 0 : maxMs);
+    while (g_inFlight.load(std::memory_order_acquire) > 0) {
+        if (GetTickCount64() >= deadline) {
+            return false;
+        }
+        SwitchToThread();
+    }
+    return true;
+}
+
 } // namespace vrcr::hooks

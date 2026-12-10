@@ -14,8 +14,11 @@
 // vrserver must never crash because of us.
 #pragma once
 
+#include <openvr_driver.h>
+
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -114,5 +117,17 @@ bool PoseHookActive() noexcept;
 
 // Number of TrackedDevicePoseUpdated calls seen by the detour since Install.
 unsigned long long PoseCallCount() noexcept;
+
+// Submits a pose for `index` on `host` (the device driver's host object, see
+// pose_state::HostOf) without our processing: the detour sees the call as
+// re-entrant (DetourGuard inactive), so the pose is neither stored in
+// pose_state nor substituted; it goes straight to the original function (and
+// to any hook installed after ours). Used by replay re-submission (7.2).
+// Works with and without installed hooks. Never throws.
+void SubmitPoseUnprocessed(vr::IVRServerDriverHost* host, uint32_t index, const vr::DriverPose_t& pose) noexcept;
+
+// Waits up to `maxMs` until no detour is running (any thread). Returns true if
+// none was. RunFrame thread (never from a detour).
+bool WaitForDetours(int maxMs) noexcept;
 
 } // namespace vrcr::hooks

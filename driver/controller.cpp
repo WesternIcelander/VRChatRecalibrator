@@ -109,6 +109,7 @@ void Controller::RunFrame()
     }
     if (sm_->State() == DriverState::Active && replay::IsActive()) {
         replay::UpdateHeldAnchor();
+        ResubmitReplayed();
         // A snapshot device that appears (or gets a new index) during ACTIVE
         // is picked up; checked twice a second.
         const double now = Now();
@@ -469,10 +470,53 @@ void Controller::EnterActive()
 void Controller::LeaveActive(TransitionCause cause)
 {
     const bool wasReplaying = replay::IsActive();
+    const std::vector<uint32_t> replayed = replay::ReplayedIndices();
     replay::Unpublish();
     activeIndices_.clear();
-    if (wasReplaying) {
-        VRCR_LOG("replay: stopped (%s)", TransitionCauseName(cause));
+    if (!wasReplaying) {
+        return;
+    }
+    // A detour that loaded the table just before may still submit one
+    // replayed pose; let it finish so the real pose below comes last.
+    const bool settled = hooks::WaitForDetours(5);
+    RestoreRealPoses(replayed);
+    VRCR_LOG("replay: stopped (%s), real poses re-submitted for %zu devices%s", TransitionCauseName(cause),
+             replayed.size(), settled ? "" : " (detours still running after 5 ms)");
+}
+
+void Controller::ResubmitReplayed()
+{
+    constexpr int64_t kIntervalNs = 4000000; // 250 Hz
+    const int64_t now = pose_state::SteadyNowNs();
+    for (const uint32_t i : replay::ReplayedIndices()) {
+        pose_state::Sample real;
+        if (!pose_state::Latest(i, real)) {
+            continue;
+        }
+        // A device that submitted recently already got its replayed pose
+        // through the detour.
+        if (now - real.timeNs < kIntervalNs || now - lastResubmitNs_[i] < kIntervalNs) {
+            continue;
+        }
+        vr::DriverPose_t pose;
+        vr::IVRServerDriverHost* host = pose_state::HostOf(i);
+        if (!host || !replay::CurrentReplayedPose(i, pose)) {
+            continue;
+        }
+        lastResubmitNs_[i] = now;
+        hooks::SubmitPoseUnprocessed(host, i, pose);
+    }
+}
+
+void Controller::RestoreRealPoses(const std::vector<uint32_t>& indices)
+{
+    for (const uint32_t i : indices) {
+        pose_state::Sample real;
+        vr::IVRServerDriverHost* host = pose_state::HostOf(i);
+        if (host && pose_state::Latest(i, real)) {
+            hooks::SubmitPoseUnprocessed(host, i, real.pose);
+        }
+        lastResubmitNs_[i] = 0;
     }
 }
 

@@ -150,7 +150,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 ### Phase 7 — Replay
 
 - [x] **7.1** `replay.*`: in the detour while ACTIVE, replace poses of snapshot devices with `A * snapshotPose` (anchor from the latest real HMD X/Z, heading latched at activation), filled as described in the pose math section; other devices pass through; real poses still stored in `pose_state`.
-- [ ] **7.2** While ACTIVE, re-submit the last replayed pose of each snapshot device every frame from `RunFrame` (covers drivers that only send on change); when leaving ACTIVE, re-submit the latest real pose once per replayed device.
+- [x] **7.2** While ACTIVE, re-submit the last replayed pose of each snapshot device every frame from `RunFrame` (covers drivers that only send on change); when leaving ACTIVE, re-submit the latest real pose once per replayed device.
 - [ ] **7.3** Integration tests (debug `activate`): with presets `lying_back`, `lying_side`, `seated`, `vrprobe` shows the recorded T-pose at standing height under the real HMD X/Z; heading stays fixed while the testrig HMD rotates; hard timeout returns real poses after 30 s; `cancel` returns real poses at once.
 
 ### Phase 8 — Trigger detection (read-only)

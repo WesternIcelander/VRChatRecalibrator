@@ -58,6 +58,11 @@ private:
     void PublishReplay(bool keepHeldAnchor);
     // Snapshot devices currently known to device_map: index per device.
     std::vector<uint32_t> MappedSnapshotIndices() const;
+    // 7.2: re-submits replayed poses of devices that haven't sent a pose
+    // recently (drivers that only send on change), at most every 4 ms each.
+    void ResubmitReplayed();
+    // 7.2: after replay stopped, re-submits each replayed device's latest real pose.
+    void RestoreRealPoses(const std::vector<uint32_t>& indices);
 
     std::filesystem::path dataDir_;
     std::filesystem::path configPath_;
@@ -80,6 +85,7 @@ private:
     Vec3 activeAnchor_;
     std::vector<uint32_t> activeIndices_;
     double lastMappingCheck_ = 0;
+    int64_t lastResubmitNs_[64] = {};
 
     std::unique_ptr<StateMachine> sm_;
     ipc::IpcServer ipc_;
