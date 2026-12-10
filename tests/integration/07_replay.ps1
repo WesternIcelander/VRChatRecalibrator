@@ -159,6 +159,10 @@ Wait-ProbeMatchesPreset 'lying_back' 2 | Out-Null
 Set-DriverConfig @{ auto_end = 'triggers'; timer_seconds = 10 } | Out-Null
 
 # --- hard timeout (30 s) in triggers mode
+# In the default test mode trigger detection is unavailable (testrig creates its controllers before
+# vrchatrecal loads), so ACTIVE falls back to ending by timer_seconds (step 8.2). A timer longer than
+# the hard timeout makes the hard timeout end it either way.
+Set-DriverConfig @{ timer_seconds = 60 } | Out-Null
 Invoke-Activate
 $t0 = Get-Date
 Start-Sleep -Seconds 25
@@ -170,6 +174,7 @@ $secs = ((Get-Date) - $t0).TotalSeconds
 Assert-True ($s.last_message -match 'hard timeout') "hard timeout ended ACTIVE (got '$($s.last_message)')"
 Assert-True ($secs -ge 29 -and $secs -lt 33) "hard timeout after ~30 s (took $secs s)"
 Wait-ProbeMatchesPreset 'lying_back' 2 | Out-Null
+Set-DriverConfig @{ timer_seconds = 10 } | Out-Null
 
 # --- driver.log
 $log = Get-DriverLogLines $start.AddSeconds(-2)

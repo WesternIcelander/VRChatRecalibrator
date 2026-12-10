@@ -417,7 +417,7 @@ headset (frame S); a second recording keeps the first file byte-identical as `sn
 an untracked device (`lose_tracking`) is left out; `record` without a tracked headset is refused and
 leaves the snapshot unchanged; the user's `%APPDATA%` snapshot is untouched.
 
-Integration test `tests/integration/07_replay.ps1` (7.3, not yet run; Debug builds only, it uses
+Integration test `tests/integration/07_replay.ps1` (7.3; Debug builds only, it uses
 `activate`): records `standing_tpose` with the right elbow untracked (outside the snapshot), then
 for `lying_back`, `lying_side` and `seated` activates and checks with `vrprobe` that every
 snapshot device is at `A * snapshotPose` under the real headset X/Z with the heading the driver
@@ -425,7 +425,9 @@ logged (compared with the up/forward rule; the exact `lying_side` tie may go eit
 replayed headset at the recorded standing height, the elbow passing through; turning and moving
 the headset keeps the heading and moves the anchor; `cancel` brings the real poses back within
 2 s. Also: arm + dashboard close → ACTIVE, testrig `submit_mode on_change` (replay and the return
-to real poses via re-submission), timer mode (3 s) and the 30 s hard timeout.
+to real poses via re-submission), timer mode (3 s) and the 30 s hard timeout (with `timer_seconds`
+60: in the default test mode trigger detection is unavailable, so the 8.2 timer fallback would
+otherwise end ACTIVE after 10 s, before the hard timeout).
 
 ## Trigger detection (driver)
 
