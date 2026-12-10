@@ -128,7 +128,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 
 - [x] **3.1** `hooks.*`: get `IVRServerDriverHost` via `GetGenericInterface` (`IVRServerDriverHost_Version`, log every version string tried), hook `TrackedDevicePoseUpdated` with MinHook; unhook in `Cleanup` (`MH_DisableHook`, `MH_RemoveHook`, `MH_Uninitialize`) with an atomic "enabled" flag checked first in the detour. On any failure: log and continue with features disabled, never crash.
 - [x] **3.2** `pose_state.*`: in the detour, store the latest `DriverPose_t` + timestamp per device index (cheap: lock-free or a short mutex), then call the original unchanged.
-- [ ] **3.3** Serial map: read `Prop_SerialNumber_String`, `Prop_DeviceClass_Int32`, `Prop_ControllerRoleHint_Int32`, `Prop_ModelNumber_String` on first pose from an index and refresh when an index is re-activated; log the device list every 5 s. Integration test: all testrig serials appear; `vrprobe` poses with `vrchatrecal` loaded equal the poses without it (pass-through is exact).
+- [x] **3.3** Serial map: read `Prop_SerialNumber_String`, `Prop_DeviceClass_Int32`, `Prop_ControllerRoleHint_Int32`, `Prop_ModelNumber_String` on first pose from an index and refresh when an index is re-activated; log the device list every 5 s. Integration test: all testrig serials appear; `vrprobe` poses with `vrchatrecal` loaded equal the poses without it (pass-through is exact).
 
 ### Phase 4 — Math, snapshot and config (unit-tested)
 
