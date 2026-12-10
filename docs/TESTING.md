@@ -113,3 +113,47 @@ and `standing` (`TrackingUniverseStanding`) space, zero prediction, quaternion `
 w ≥ 0. Usage: `vrprobe [devices] [--wait SERIAL,...|testrig] [--timeout SECONDS] [--out FILE]`.
 `--timeout` also retries `VR_Init` while vrserver starts. Exit codes: 0 ok, 1 usage,
 2 `VR_Init` failed, 3 `--wait` timed out (JSON still written).
+
+## Test mode and integration tests
+
+Run everything (build, start SteamVR in test mode, run `tests/integration/NN_*.ps1`, stop, verify):
+
+```
+powershell -ExecutionPolicy Bypass -File scripts/run-integration.ps1 [-Config Debug|Release] [-Filter 01_*] [-NoBuild] [-KeepOtherDrivers]
+```
+
+Exit code 0 = all passed, 1 = failures, 2 = refused because SteamVR is in use.
+
+Manual control: `scripts/steamvr-test.ps1 start|stop|status` (`start` options: `-TestrigSettings '<json>'`,
+`-DriverSettings '<json>'`, `-NoVrchatrecal`, `-KeepOtherDrivers`, `-Config`).
+
+What `start` does:
+
+1. Refuses (exit 2) if any SteamVR process (`vrserver`, `vrmonitor`, `vrcompositor`, `vrdashboard`,
+   `vrwebhelper`, `vrstartup`, ...) is running that this script did not start. A test-mode SteamVR
+   left over from an interrupted run is stopped and cleaned up first.
+2. Finds Steam/SteamVR through `%LOCALAPPDATA%\openvr\openvrpaths.vrpath` (`runtime`, `config`),
+   falling back to `HKCU\Software\Valve\Steam\SteamPath`.
+3. Copies `steamvr.vrsettings`, `chaperone_info.vrchap` and `openvrpaths.vrpath` to
+   `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\` and writes `state.json` there *before*
+   changing anything.
+4. Writes test settings: `steamvr.forcedDriver = "testrig"`, `activateMultipleDrivers = true`,
+   `requireHmd`, no home app / mirror, `driver_testrig` and `driver_vrchatrecal` sections (plus
+   overrides), tracker roles `/devices/testrig/testrig-*` (waist, chest, feet, knees, elbows), and
+   `driver_<name>.enable = false` for every other installed or registered driver, so no real
+   headset or SlimeVR/Virtual Desktop driver is activated.
+5. `vrpathreg adddriver` for `build/testrig/testrig` and `build/package/vrchatrecal` (other
+   registered folders whose manifest is named `testrig`/`vrchatrecal` are unregistered for the run).
+6. Starts `vrstartup.exe` and waits (vrprobe) until `testrig-hmd` is tracked, then records the PIDs
+   and start times of the SteamVR processes. On failure it runs `stop` and exits 1.
+
+What `stop` does (also after failed tests): closes only this session's SteamVR processes (the
+recorded `vrserver` and everything started during its lifetime; graceful close of `vrmonitor`
+first, then terminate), `vrpathreg removedriver` for both folders (re-adds temporarily removed
+ones), restores the backed-up files byte-identically and verifies hashes and registrations. If
+anything is off it keeps `state.json` and exits 1; otherwise the backups move to `last-run\`.
+
+Tests are PowerShell scripts that throw on failure; helpers are in
+`tests/integration/lib/TestLib.ps1` (`Send-TestRig`, `Invoke-VrProbe`, `Wait-ProbeMatchesPreset`,
+`Assert-Pose`, `Get-DriverLogLines`, ...). `run-integration.ps1` adds a final `post_stop_restore`
+check (settings and chaperone files byte-identical, no test driver registered).
