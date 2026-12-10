@@ -2,7 +2,8 @@
 # per test case is not needed: doctest reports each case in the output.
 add_executable(unit_tests
     test_main.cpp
-    test_version.cpp)
+    test_version.cpp
+    test_pose_math.cpp)
 target_link_libraries(unit_tests PRIVATE
     vrcr_common vrcr_options doctest)
 
