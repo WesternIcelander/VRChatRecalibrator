@@ -132,8 +132,9 @@ response as JSON, otherwise `status` is pretty-printed. Exit codes: 0 ok, 1 usag
 (no pipe, busy, timeout), 3 refused by the driver, 4 no floor transform (`floor` command).
 In Windows PowerShell, escape the quotes of a JSON argument: `set_config '{\"timer_seconds\":20}'`.
 
-The driver serves one client at a time; a client that finds the pipe busy retries until its connect
-timeout. Integration helpers: `Invoke-IpcCli`, `Wait-IpcStatus` in `TestLib.ps1`.
+The driver serves up to 4 clients at once (one pipe instance and thread each, so the overlay can keep
+its connection open while `ipc_cli` is used); a client that finds every instance busy retries until
+its connect timeout. Integration helpers: `Invoke-IpcCli`, `Wait-IpcStatus` in `TestLib.ps1`.
 
 ## Test mode and integration tests
 
@@ -163,6 +164,8 @@ What `start` does:
    overrides), tracker roles `/devices/testrig/testrig-*` (waist, chest, feet, knees, elbows), and
    `driver_<name>.enable = false` for every other installed or registered driver, so no real
    headset or SlimeVR/Virtual Desktop driver is activated.
+   `driver_vrchatrecal.data_dir` points to `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\data\`,
+   which is emptied first (see "Driver data folder" below).
 5. `vrpathreg adddriver` for `build/testrig/testrig` and `build/package/vrchatrecal` (other
    registered folders whose manifest is named `testrig`/`vrchatrecal` are unregistered for the run).
 6. Starts `vrstartup.exe` and waits (vrprobe) until `testrig-hmd` is tracked, then records the PIDs
@@ -243,3 +246,32 @@ Integration test `tests/integration/03_passthrough.ps1`: hook active, every test
 serial map with class/role/model, device list with rates > 10 Hz, `vrprobe` raw poses equal the
 scripted poses within float precision for all presets and an arbitrary `set_pose`, and
 `remove_device`/`add_device` shown as disconnected/connected.
+
+## Driver data folder
+
+The driver keeps `config.json`, `snapshot.json` (+ `snapshot.prev.json`) and `driver.log` in
+`%APPDATA%\VRChatRecalibrator\` unless the string setting `driver_vrchatrecal.data_dir` is set
+(environment variables such as `%LOCALAPPDATA%` are expanded). `scripts/steamvr-test.ps1 start`
+sets it to `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\data\` and empties that folder, so
+integration tests never read or overwrite the user's snapshot, config or log. TestLib:
+`Get-TestDataDir`, `Get-TestSnapshotPath`, `Get-TestConfigPath`; `Get-DriverLogPath` returns the
+test folder's `driver.log`. The folder is logged at `Init` (`data folder: ...`,
+`data folder from setting driver_vrchatrecal.data_dir`).
+
+## Driver wiring (controller)
+
+`driver/controller.*` runs on the `RunFrame` thread: it loads config and snapshot at `Init`,
+starts the IPC server (`ipc: listening on ... (4 instances)`), executes queued requests every
+frame (`IpcServer::ProcessPending`) and ticks the state machine. `set_config` validates the whole
+partial config first (an invalid key refuses the request and changes nothing), then applies and
+saves it. `floor` stores the raw-to-standing transform. Status: hooks health from
+`hooks::GetStatus()`, devices from `device_map` (connected = connected and valid pose,
+`in_snapshot` by serial), snapshot devices with their current connection, triggers
+`available=false` ("not implemented" until phase 8). `Cleanup` stops the IPC server before the
+hooks are removed.
+
+Offline check: a scratch harness loads `driver_vrchatrecal.dll` through `HmdDriverFactory` with
+fake `IVRDriverContext` / `IVRServerDriverHost` / `IVRProperties` / `IVRSettings` (returns
+`data_dir`) / `IVRDriverLog`, runs a `RunFrame` thread and a "device driver" thread that submits
+poses on another host object, and drives the driver with `ipc_cli --no-vr --floor ...`. It refuses
+to run if `\\.\pipe\VRChatRecalibrator` already exists (a real driver is loaded).

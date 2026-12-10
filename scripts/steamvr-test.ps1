@@ -15,6 +15,9 @@
         disables every other driver (no real headset gets activated; use
         -KeepOtherDrivers to keep them), adds driver_testrig / driver_vrchatrecal
         sections and tracker roles for the testrig trackers.
+      * driver_vrchatrecal.data_dir = %LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\data
+        (emptied at every start): the driver under test keeps config.json,
+        snapshot.json and driver.log there, so tests never touch the user's files.
       * Registers the testrig and vrchatrecal driver folders with vrpathreg
         (other registered folders with the same driver name are unregistered
         for the run and re-registered at stop).
@@ -74,6 +77,9 @@ $VrProbe = Join-Path $RepoRoot "build\bin\$Config\vrprobe.exe"
 
 $StateDir = Join-Path $env:LOCALAPPDATA 'VRChatRecalibrator\steamvr-test'
 $StateFile = Join-Path $StateDir 'state.json'
+# driver_vrchatrecal.data_dir for test runs: config.json, snapshot.json and driver.log of the
+# driver under test live here (cleared at every start), never in %APPDATA%\VRChatRecalibrator.
+$TestDataDir = Join-Path $StateDir 'data'
 $OpenVrPaths = Join-Path $env:LOCALAPPDATA 'openvr\openvrpaths.vrpath'
 
 # Every SteamVR executable; any of these running means SteamVR is in use.
@@ -394,6 +400,10 @@ function Invoke-Start {
         }
     }
 
+    # Fresh data folder for the driver under test (config, snapshot, log).
+    if (Test-Path -LiteralPath $TestDataDir) { Remove-Item -Recurse -Force -LiteralPath $TestDataDir }
+    New-Item -ItemType Directory -Force -Path $TestDataDir | Out-Null
+
     # 3. Backups + state file before changing anything.
     New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
     $backups = @()
@@ -443,6 +453,7 @@ function Invoke-Start {
         if (-not $NoVrchatrecal) {
             $dv = Get-Section $settings 'driver_vrchatrecal'
             Set-Prop $dv 'enable' $true
+            Set-Prop $dv 'data_dir' $TestDataDir
             Merge-JsonInto $dv $DriverSettings
         }
         $trackers = Get-Section $settings 'trackers'

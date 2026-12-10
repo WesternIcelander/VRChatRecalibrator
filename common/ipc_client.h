@@ -5,7 +5,7 @@
 //
 // One request at a time: Send() writes one line and reads one response line.
 // Connect() retries until connect_timeout_ms while the pipe doesn't exist yet
-// (driver not loaded) or is busy (the server serves one client at a time).
+// (driver not loaded) or is busy (every server pipe instance is in use).
 // Every read/write has io_timeout_ms; on a timeout or I/O error the
 // connection is closed (the stream may be out of sync) and the next Send()
 // reconnects. If the connection turns out to be dead when *writing* a request

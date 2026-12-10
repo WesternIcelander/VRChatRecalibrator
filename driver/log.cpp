@@ -7,12 +7,17 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <filesystem>
 #include <mutex>
+#include <system_error>
 
 namespace vrcr::log {
 namespace {
 
 constexpr LONGLONG kRotateBytes = 1024 * 1024;
+
+std::mutex g_dirMutex; // guards g_dataDir
+std::wstring g_dataDir; // override; empty = default
 
 std::mutex g_mutex;
 HANDLE g_file = INVALID_HANDLE_VALUE;
@@ -59,7 +64,7 @@ void RotateIfNeededLocked()
 
 } // namespace
 
-std::wstring DataDirectory()
+std::wstring DefaultDataDirectory()
 {
     PWSTR appData = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData))) {
@@ -68,7 +73,31 @@ std::wstring DataDirectory()
     }
     std::wstring dir = std::wstring(appData) + L"\\VRChatRecalibrator";
     CoTaskMemFree(appData);
-    if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+    return dir;
+}
+
+void SetDataDirectory(const std::wstring& dir)
+{
+    std::lock_guard lock(g_dirMutex);
+    g_dataDir = dir;
+}
+
+std::wstring DataDirectory()
+{
+    std::wstring dir;
+    {
+        std::lock_guard lock(g_dirMutex);
+        dir = g_dataDir;
+    }
+    if (dir.empty()) {
+        dir = DefaultDataDirectory();
+    }
+    if (dir.empty()) {
+        return {};
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (!std::filesystem::is_directory(dir, ec)) {
         return {};
     }
     return dir;

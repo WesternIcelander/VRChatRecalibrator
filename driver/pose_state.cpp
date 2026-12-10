@@ -23,6 +23,7 @@ struct alignas(64) Slot {
     std::atomic<bool> needsRefresh{false};
     std::atomic<bool> connected{false}; // deviceIsConnected of the latest pose
     std::atomic<bool> valid{false};     // poseIsValid of the latest pose
+    std::atomic<vr::IVRServerDriverHost*> host{nullptr}; // submitting host object
     int64_t timeNs = 0;                 // written under seq
     vr::DriverPose_t pose{};            // written under seq
 };
@@ -61,18 +62,23 @@ void Reset() noexcept
         s.needsRefresh.store(false);
         s.connected.store(false);
         s.valid.store(false);
+        s.host.store(nullptr);
         s.timeNs = 0;
         s.pose = {};
     }
     g_seenMask.store(0);
 }
 
-void Store(uint32_t index, const vr::DriverPose_t& pose, uint32_t poseStructSize) noexcept
+void Store(uint32_t index, const vr::DriverPose_t& pose, uint32_t poseStructSize,
+           vr::IVRServerDriverHost* host) noexcept
 {
     if (index >= kMaxDevices) {
         return;
     }
     Slot& s = g_slots[index];
+    if (host && s.host.load(std::memory_order_relaxed) != host) {
+        s.host.store(host, std::memory_order_relaxed);
+    }
 
     // Claim the slot (even -> odd). Spin briefly if another thread writes the
     // same index; drop this sample rather than block the caller.
@@ -140,6 +146,11 @@ bool Latest(uint32_t index, Sample& out) noexcept
         }
     }
     return false;
+}
+
+vr::IVRServerDriverHost* HostOf(uint32_t index) noexcept
+{
+    return index < kMaxDevices ? g_slots[index].host.load(std::memory_order_relaxed) : nullptr;
 }
 
 uint64_t UpdateCount(uint32_t index) noexcept

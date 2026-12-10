@@ -1,6 +1,7 @@
 // Driver logging: every message goes to SteamVR's driver log (vrserver.txt,
-// via IVRDriverLog) and to %APPDATA%\VRChatRecalibrator\driver.log with a
-// local timestamp. The file is rotated to driver.log.1 at ~1 MB.
+// via IVRDriverLog) and to <data dir>\driver.log with a local timestamp
+// (data dir: %APPDATA%\VRChatRecalibrator, or the driver_vrchatrecal.data_dir
+// setting, see SetDataDirectory). The file is rotated to driver.log.1 at ~1 MB.
 // All functions are thread-safe and never throw.
 #pragma once
 
@@ -22,8 +23,16 @@ void Write(const char* fmt, ...)
 #endif
     ;
 
-// %APPDATA%\VRChatRecalibrator (created if missing). Empty on failure.
+// Folder for driver.log (and, by the driver, config/snapshot). Overrides the
+// default %APPDATA%\VRChatRecalibrator; empty = back to the default. Call
+// before Init (or call Shutdown + Init again to move the file).
+void SetDataDirectory(const std::wstring& dir);
+
+// The data folder (created if missing). Empty on failure.
 std::wstring DataDirectory();
+
+// %APPDATA%\VRChatRecalibrator, not created. Empty on failure.
+std::wstring DefaultDataDirectory();
 
 // Full path of driver.log. Empty on failure.
 std::wstring LogFilePath();

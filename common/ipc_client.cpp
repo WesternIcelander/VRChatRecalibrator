@@ -62,7 +62,7 @@ bool IpcClient::Connect(std::string* error)
         if (left == 0) {
             if (error) {
                 *error = e == ERROR_PIPE_BUSY
-                    ? "the driver pipe is busy (another client is connected)"
+                    ? "the driver pipe is busy (too many clients connected)"
                     : "the driver pipe does not exist (is SteamVR running with vrchatrecal loaded?)";
             }
             return false;

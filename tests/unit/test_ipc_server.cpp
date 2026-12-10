@@ -195,11 +195,13 @@ TEST_CASE("ipc server: round trips requests in order and echoes ids")
     CHECK(driver.seen[6].command == Command::Cancel);
 }
 
-TEST_CASE("ipc server: serves the next client after a disconnect, one client at a time")
+TEST_CASE("ipc server: serves the next client after a disconnect (max_clients = 1)")
 {
     const std::wstring name = UniquePipeName();
     IpcServer server;
-    REQUIRE(server.Start(ServerOptions(name)));
+    auto opts = ServerOptions(name);
+    opts.max_clients = 1;
+    REQUIRE(server.Start(opts));
     FakeDriver driver;
     FrameLoop loop(server, driver);
 
@@ -227,6 +229,52 @@ TEST_CASE("ipc server: serves the next client after a disconnect, one client at 
     }
     // `a` reconnects transparently.
     CHECK(MustSend(a, Cmd(Command::Status, 99)).id == 99);
+}
+
+TEST_CASE("ipc server: two clients connected at the same time, interleaved requests")
+{
+    const std::wstring name = UniquePipeName();
+    IpcServer server;
+    auto opts = ServerOptions(name);
+    opts.max_clients = 2;
+    REQUIRE(server.Start(opts));
+    FakeDriver driver;
+    FrameLoop loop(server, driver);
+
+    // `overlay` keeps its connection open while `cli` comes and goes.
+    IpcClient overlay(ClientOptions(name));
+    IpcClient cli(ClientOptions(name));
+    CHECK(MustSend(overlay, Cmd(Command::Status, 1)).id == 1);
+    CHECK(MustSend(cli, Cmd(Command::Arm, 2)).status->state == DriverState::Armed);
+    CHECK(WaitFor([&] { return server.ConnectedClients() == 2; }));
+    CHECK(MustSend(overlay, Cmd(Command::Status, 3)).status->state == DriverState::Armed);
+    CHECK(MustSend(cli, Cmd(Command::Cancel, 4)).id == 4);
+    CHECK(MustSend(overlay, Cmd(Command::Status, 5)).status->state == DriverState::Idle);
+
+    // Both instances in use: a third client is busy until one leaves.
+    IpcClient third(ClientOptions(name, 300));
+    std::string err;
+    CHECK_FALSE(third.Connect(&err));
+    CHECK(err.find("busy") != std::string::npos);
+    cli.Disconnect();
+    third.SetOptions(ClientOptions(name, 2000));
+    CHECK(MustSend(third, Cmd(Command::Status, 6)).id == 6);
+    CHECK(MustSend(overlay, Cmd(Command::Status, 7)).id == 7);
+
+    // Concurrent senders on two threads, many requests each.
+    std::atomic<int> bad{0};
+    auto sender = [&](IpcClient& c, long long base) {
+        for (long long i = 0; i < 50; ++i) {
+            Response r;
+            std::string e;
+            if (!c.Send(Cmd(Command::Status, base + i), r, &e) || r.id != base + i) ++bad;
+        }
+    };
+    std::thread t1(sender, std::ref(overlay), 1000);
+    std::thread t2(sender, std::ref(third), 2000);
+    t1.join();
+    t2.join();
+    CHECK(bad == 0);
 }
 
 TEST_CASE("ipc server: drops idle clients; the client resends on a dead kept-open connection")

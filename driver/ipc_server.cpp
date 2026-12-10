@@ -48,6 +48,14 @@ std::optional<long long> TryExtractId(const std::string& line)
     return std::nullopt;
 }
 
+void CloseHandleRef(HANDLE& h)
+{
+    if (h && h != INVALID_HANDLE_VALUE) {
+        CloseHandle(h);
+    }
+    h = nullptr;
+}
+
 } // namespace
 
 IpcServer::~IpcServer()
@@ -55,102 +63,129 @@ IpcServer::~IpcServer()
     Stop();
 }
 
-void IpcServer::Log(const std::string& text) const
+void IpcServer::Log(const std::string& text)
 {
     if (options_.log) {
         try {
+            std::lock_guard<std::mutex> lock(log_mutex_);
             options_.log("ipc: " + text);
         } catch (...) {
         }
     }
 }
 
+void IpcServer::CloseInstances()
+{
+    for (auto& inst : instances_) {
+        if (inst->pipe != INVALID_HANDLE_VALUE) {
+            CloseHandle(inst->pipe);
+            inst->pipe = INVALID_HANDLE_VALUE;
+        }
+        CloseHandleRef(inst->io_event);
+        CloseHandleRef(inst->response_event);
+    }
+    instances_.clear();
+    CloseHandleRef(stop_event_);
+}
+
 bool IpcServer::Start(Options options, std::string* error)
 {
     std::lock_guard<std::mutex> startLock(stop_mutex_);
-    if (thread_.joinable()) {
+    if (!instances_.empty()) {
         if (error) *error = "already running";
         return false;
     }
     options_ = std::move(options);
+    options_.max_clients = std::clamp(options_.max_clients, 1, 64);
 
     stop_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    io_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    response_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!stop_event_ || !io_event_ || !response_event_) {
-        const DWORD e = GetLastError();
-        if (error) *error = "CreateEvent failed: " + ErrorText(e);
-        for (HANDLE* h : {&stop_event_, &io_event_, &response_event_}) {
-            if (*h) CloseHandle(*h);
-            *h = nullptr;
-        }
+    if (!stop_event_) {
+        if (error) *error = "CreateEvent failed: " + ErrorText(GetLastError());
         return false;
     }
 
-    // One instance only: a second client gets ERROR_PIPE_BUSY and retries.
-    // FILE_FLAG_FIRST_PIPE_INSTANCE: fail if another process already serves
-    // this name instead of silently sharing it. Default DACL (creator, SYSTEM,
-    // admins full access); remote clients are rejected.
-    pipe_ = CreateNamedPipeW(options_.pipe_name.c_str(),
-        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-        1, kBufferBytes, kBufferBytes, 0, nullptr);
-    if (pipe_ == INVALID_HANDLE_VALUE) {
-        const DWORD e = GetLastError();
-        if (error) *error = "CreateNamedPipe(" + Narrow(options_.pipe_name) + ") failed: " + ErrorText(e);
-        for (HANDLE* h : {&stop_event_, &io_event_, &response_event_}) {
-            CloseHandle(*h);
-            *h = nullptr;
+    // All instances are created up front, so a name clash is reported here.
+    // FILE_FLAG_FIRST_PIPE_INSTANCE on the first one: fail if another process
+    // already serves this name instead of silently sharing it. Default DACL
+    // (creator, SYSTEM, admins full access); remote clients are rejected.
+    for (int i = 0; i < options_.max_clients; ++i) {
+        auto inst = std::make_unique<Instance>();
+        inst->number = i + 1;
+        inst->io_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        inst->response_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!inst->io_event || !inst->response_event) {
+            const DWORD e = GetLastError();
+            if (error) *error = "CreateEvent failed: " + ErrorText(e);
+            instances_.push_back(std::move(inst));
+            CloseInstances();
+            return false;
         }
-        return false;
+        DWORD openMode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+        if (i == 0) {
+            openMode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        }
+        inst->pipe = CreateNamedPipeW(options_.pipe_name.c_str(), openMode,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            static_cast<DWORD>(options_.max_clients), kBufferBytes, kBufferBytes, 0, nullptr);
+        if (inst->pipe == INVALID_HANDLE_VALUE) {
+            const DWORD e = GetLastError();
+            if (error) *error = "CreateNamedPipe(" + Narrow(options_.pipe_name) + ") failed: " + ErrorText(e);
+            instances_.push_back(std::move(inst));
+            CloseInstances();
+            return false;
+        }
+        instances_.push_back(std::move(inst));
     }
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         running_ = true;
-        connected_ = false;
+        connected_ = 0;
         queue_.clear();
     }
     try {
-        thread_ = std::thread([this] { ThreadMain(); });
+        for (auto& inst : instances_) {
+            Instance* p = inst.get();
+            inst->thread = std::thread([this, p] { ThreadMain(*p); });
+        }
     } catch (const std::exception& ex) {
         if (error) *error = std::string("thread start failed: ") + ex.what();
-        CloseHandle(pipe_);
-        pipe_ = INVALID_HANDLE_VALUE;
-        for (HANDLE* h : {&stop_event_, &io_event_, &response_event_}) {
-            CloseHandle(*h);
-            *h = nullptr;
+        SetEvent(stop_event_);
+        for (auto& inst : instances_) {
+            if (inst->thread.joinable()) inst->thread.join();
         }
+        CloseInstances();
         std::lock_guard<std::mutex> lock(mutex_);
         running_ = false;
         return false;
     }
-    Log("listening on " + Narrow(options_.pipe_name));
+    Log("listening on " + Narrow(options_.pipe_name) + " (" + std::to_string(options_.max_clients) +
+        " instances)");
     return true;
 }
 
 void IpcServer::Stop()
 {
     std::lock_guard<std::mutex> startLock(stop_mutex_);
-    if (!thread_.joinable()) {
+    if (instances_.empty()) {
         return;
     }
     SetEvent(stop_event_);
-    thread_.join();
-
-    CloseHandle(pipe_);
-    pipe_ = INVALID_HANDLE_VALUE;
-    for (HANDLE* h : {&stop_event_, &io_event_, &response_event_}) {
-        CloseHandle(*h);
-        *h = nullptr;
+    for (auto& inst : instances_) {
+        if (inst->thread.joinable()) {
+            inst->thread.join();
+        }
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (auto& p : queue_) {
-        p->abandoned = true;
+    CloseInstances();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& p : queue_) {
+            p->abandoned = true;
+        }
+        queue_.clear();
+        running_ = false;
+        connected_ = 0;
     }
-    queue_.clear();
-    running_ = false;
-    connected_ = false;
     Log("stopped");
 }
 
@@ -160,7 +195,7 @@ bool IpcServer::Running() const
     return running_;
 }
 
-bool IpcServer::ClientConnected() const
+int IpcServer::ConnectedClients() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     return connected_;
@@ -207,19 +242,19 @@ int IpcServer::ProcessPending(const Handler& handler)
         if (!p->abandoned) {
             p->response = std::move(r);
             p->done = true;
-            SetEvent(response_event_);
+            SetEvent(p->response_event);
         }
     }
     return handled;
 }
 
-int IpcServer::WaitIo(OVERLAPPED& ov, DWORD timeoutMs, DWORD* n, DWORD* lastError)
+int IpcServer::WaitIo(Instance& inst, OVERLAPPED& ov, DWORD timeoutMs, DWORD* n, DWORD* lastError)
 {
     HANDLE handles[2] = {stop_event_, ov.hEvent};
     const DWORD w = WaitForMultipleObjects(2, handles, FALSE, timeoutMs);
     if (w == WAIT_OBJECT_0 + 1) {
         DWORD bytes = 0;
-        if (GetOverlappedResult(pipe_, &ov, &bytes, FALSE)) {
+        if (GetOverlappedResult(inst.pipe, &ov, &bytes, FALSE)) {
             if (n) *n = bytes;
             return 1;
         }
@@ -228,9 +263,9 @@ int IpcServer::WaitIo(OVERLAPPED& ov, DWORD timeoutMs, DWORD* n, DWORD* lastErro
     }
     // Stop, timeout or wait failure: cancel and wait for the cancellation so
     // the OVERLAPPED (on the caller's stack) is no longer in use.
-    CancelIoEx(pipe_, &ov);
+    CancelIoEx(inst.pipe, &ov);
     DWORD ignored = 0;
-    GetOverlappedResult(pipe_, &ov, &ignored, TRUE);
+    GetOverlappedResult(inst.pipe, &ov, &ignored, TRUE);
     if (w == WAIT_OBJECT_0) {
         return -1;
     }
@@ -238,54 +273,57 @@ int IpcServer::WaitIo(OVERLAPPED& ov, DWORD timeoutMs, DWORD* n, DWORD* lastErro
     return 0;
 }
 
-void IpcServer::ThreadMain()
+void IpcServer::ThreadMain(Instance& inst)
 {
-    while (ServeClient()) {
+    while (ServeClient(inst)) {
     }
 }
 
-bool IpcServer::ServeClient()
+bool IpcServer::ServeClient(Instance& inst)
 {
+    const std::string tag = "[" + std::to_string(inst.number) + "] ";
+
     // --- Wait for a client ---
     OVERLAPPED ov{};
-    ov.hEvent = io_event_;
-    ResetEvent(io_event_);
+    ov.hEvent = inst.io_event;
+    ResetEvent(inst.io_event);
     bool connected = false;
-    if (!ConnectNamedPipe(pipe_, &ov)) {
+    if (!ConnectNamedPipe(inst.pipe, &ov)) {
         const DWORD e = GetLastError();
         if (e == ERROR_PIPE_CONNECTED) {
             connected = true;
         } else if (e == ERROR_IO_PENDING) {
             DWORD n = 0, err = 0;
-            const int w = WaitIo(ov, INFINITE, &n, &err);
+            const int w = WaitIo(inst, ov, INFINITE, &n, &err);
             if (w < 0) {
                 return false;
             }
             connected = (w == 1);
             if (!connected) {
-                Log("ConnectNamedPipe failed: " + ErrorText(err));
+                Log(tag + "ConnectNamedPipe failed: " + ErrorText(err));
             }
         } else if (e == ERROR_NO_DATA) {
             // A client connected and already closed its end.
-            DisconnectNamedPipe(pipe_);
+            DisconnectNamedPipe(inst.pipe);
             return true;
         } else {
-            Log("ConnectNamedPipe failed: " + ErrorText(e));
+            Log(tag + "ConnectNamedPipe failed: " + ErrorText(e));
         }
     } else {
         connected = true;
     }
     if (!connected) {
-        DisconnectNamedPipe(pipe_);
+        DisconnectNamedPipe(inst.pipe);
         // Don't spin on a persistent error.
         return WaitForSingleObject(stop_event_, 500) != WAIT_OBJECT_0;
     }
 
+    int clients = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        connected_ = true;
+        clients = ++connected_;
     }
-    Log("client connected");
+    Log(tag + "client connected (" + std::to_string(clients) + " connected)");
 
     // --- Serve it until it disconnects ---
     LineReader reader;
@@ -294,8 +332,8 @@ bool IpcServer::ServeClient()
     char buf[4096];
     for (;;) {
         OVERLAPPED rov{};
-        rov.hEvent = io_event_;
-        if (!ReadFile(pipe_, buf, sizeof(buf), nullptr, &rov)) {
+        rov.hEvent = inst.io_event;
+        if (!ReadFile(inst.pipe, buf, sizeof(buf), nullptr, &rov)) {
             const DWORD e = GetLastError();
             if (e != ERROR_IO_PENDING) {
                 if (e != ERROR_BROKEN_PIPE && e != ERROR_PIPE_NOT_CONNECTED) {
@@ -306,7 +344,7 @@ bool IpcServer::ServeClient()
         }
         DWORD n = 0, err = 0;
         const DWORD timeout = options_.idle_timeout_ms ? options_.idle_timeout_ms : INFINITE;
-        const int w = WaitIo(rov, timeout, &n, &err);
+        const int w = WaitIo(inst, rov, timeout, &n, &err);
         if (w < 0) {
             stop = true;
             break;
@@ -331,7 +369,7 @@ bool IpcServer::ServeClient()
             if (r == LineReader::Result::None) {
                 break;
             }
-            if (!HandleLine(line, r == LineReader::Result::TooLong)) {
+            if (!HandleLine(inst, line, r == LineReader::Result::TooLong)) {
                 ok = false;
                 break;
             }
@@ -346,18 +384,19 @@ bool IpcServer::ServeClient()
         }
     }
 
-    DisconnectNamedPipe(pipe_);
+    DisconnectNamedPipe(inst.pipe);
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        connected_ = false;
+        --connected_;
     }
-    Log(stop ? "client disconnected (server stopping)" : why);
+    Log(tag + (stop ? std::string("client disconnected (server stopping)") : why));
     return !stop;
 }
 
-bool IpcServer::HandleLine(const std::string& line, bool tooLong)
+bool IpcServer::HandleLine(Instance& inst, const std::string& line, bool tooLong)
 {
     auto p = std::make_shared<Pending>();
+    p->response_event = inst.response_event;
     if (tooLong) {
         p->refusal = "request line too long (max " + std::to_string(kMaxLineBytes) + " bytes)";
     } else {
@@ -380,7 +419,7 @@ bool IpcServer::HandleLine(const std::string& line, bool tooLong)
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ResetEvent(response_event_);
+        ResetEvent(inst.response_event);
         queue_.push_back(p);
     }
 
@@ -397,7 +436,7 @@ bool IpcServer::HandleLine(const std::string& line, bool tooLong)
         }
         const ULONGLONG now = GetTickCount64();
         const DWORD remaining = now >= deadline ? 0 : static_cast<DWORD>(deadline - now);
-        HANDLE handles[2] = {stop_event_, response_event_};
+        HANDLE handles[2] = {stop_event_, inst.response_event};
         const DWORD w = remaining ? WaitForMultipleObjects(2, handles, FALSE, remaining) : WAIT_TIMEOUT;
         if (w == WAIT_OBJECT_0 + 1) {
             continue;
@@ -419,24 +458,24 @@ bool IpcServer::HandleLine(const std::string& line, bool tooLong)
                          std::to_string(options_.response_timeout_ms) + " ms";
         break;
     }
-    return WriteAll(EncodeResponse(response));
+    return WriteAll(inst, EncodeResponse(response));
 }
 
-bool IpcServer::WriteAll(const std::string& data)
+bool IpcServer::WriteAll(Instance& inst, const std::string& data)
 {
     std::size_t off = 0;
     while (off < data.size()) {
         OVERLAPPED ov{};
-        ov.hEvent = io_event_;
+        ov.hEvent = inst.io_event;
         const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - off, kBufferBytes));
-        if (!WriteFile(pipe_, data.data() + off, chunk, nullptr, &ov)) {
+        if (!WriteFile(inst.pipe, data.data() + off, chunk, nullptr, &ov)) {
             const DWORD e = GetLastError();
             if (e != ERROR_IO_PENDING) {
                 return false;
             }
         }
         DWORD n = 0, err = 0;
-        if (WaitIo(ov, options_.write_timeout_ms ? options_.write_timeout_ms : INFINITE, &n, &err) != 1) {
+        if (WaitIo(inst, ov, options_.write_timeout_ms ? options_.write_timeout_ms : INFINITE, &n, &err) != 1) {
             return false;
         }
         off += n;

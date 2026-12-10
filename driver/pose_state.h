@@ -33,9 +33,15 @@ void Reset() noexcept;
 
 // Detour side: stores a copy of the pose for `index` (ignored if out of range).
 // Copies min(poseStructSize, sizeof(DriverPose_t)) bytes, zero-fills the rest.
-// Lock-free, no allocation, never throws. If two threads write the same index
-// at the same moment, one sample may be dropped.
-void Store(uint32_t index, const vr::DriverPose_t& pose, uint32_t poseStructSize) noexcept;
+// `host` is the host object the pose was submitted on (the submitting
+// driver's), remembered for re-submission (HostOf). Lock-free, no allocation,
+// never throws. If two threads write the same index at the same moment, one
+// sample may be dropped.
+void Store(uint32_t index, const vr::DriverPose_t& pose, uint32_t poseStructSize,
+           vr::IVRServerDriverHost* host = nullptr) noexcept;
+
+// Host object of the latest Store with a non-null host for `index`, or null.
+vr::IVRServerDriverHost* HostOf(uint32_t index) noexcept;
 
 // Latest pose of `index`. False if none was stored yet (or index out of range).
 bool Latest(uint32_t index, Sample& out) noexcept;

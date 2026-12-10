@@ -8,7 +8,12 @@ if (-not $global:VrcrConfig) { $global:VrcrConfig = 'Debug' }
 function Get-RepoRoot { return $script:RepoRoot }
 function Get-VrProbePath { return Join-Path $script:RepoRoot "build\bin\$($global:VrcrConfig)\vrprobe.exe" }
 function Get-TestStatePath { return Join-Path $env:LOCALAPPDATA 'VRChatRecalibrator\steamvr-test\state.json' }
-function Get-DriverLogPath { return Join-Path $env:APPDATA 'VRChatRecalibrator\driver.log' }
+# data_dir of the driver under test (set by scripts/steamvr-test.ps1, emptied at every start):
+# config.json, snapshot.json, snapshot.prev.json and driver.log of test runs.
+function Get-TestDataDir { return Join-Path $env:LOCALAPPDATA 'VRChatRecalibrator\steamvr-test\data' }
+function Get-DriverLogPath { return Join-Path (Get-TestDataDir) 'driver.log' }
+function Get-TestSnapshotPath { return Join-Path (Get-TestDataDir) 'snapshot.json' }
+function Get-TestConfigPath { return Join-Path (Get-TestDataDir) 'config.json' }
 
 # Start time (local) of the current test-mode SteamVR session.
 function Get-TestModeStart {

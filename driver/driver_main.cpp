@@ -1,12 +1,16 @@
 // Entry point of driver_vrchatrecal.dll: HmdDriverFactory and the
 // IServerTrackedDeviceProvider. The provider adds no devices of its own; it
-// only hosts the hooks, state machine and IPC (later phases).
+// hosts the hooks, and the Controller (state machine, IPC, recording, replay).
 #include <windows.h>
 
 #include <openvr_driver.h>
 
 #include <cstring>
+#include <exception>
+#include <filesystem>
+#include <string>
 
+#include "controller.h"
 #include "device_map.h"
 #include "hooks.h"
 #include "log.h"
@@ -18,17 +22,64 @@
 namespace vrcr {
 namespace {
 
+constexpr const char* kSettingsSection = "driver_vrchatrecal";
+
+// Optional string setting driver_vrchatrecal.data_dir: folder for config.json,
+// snapshot.json and driver.log instead of %APPDATA%\VRChatRecalibrator
+// (used by the integration tests so they never touch the user's files).
+// Environment variables (%LOCALAPPDATA%) are expanded. Empty if unset.
+std::wstring DataDirSetting()
+{
+    vr::IVRSettings* settings = vr::VRSettings();
+    if (!settings) {
+        return {};
+    }
+    char buf[1024] = {};
+    vr::EVRSettingsError err = vr::VRSettingsError_None;
+    settings->GetString(kSettingsSection, "data_dir", buf, sizeof buf, &err);
+    if (err != vr::VRSettingsError_None || buf[0] == '\0') {
+        return {};
+    }
+    const int n = MultiByteToWideChar(CP_UTF8, 0, buf, -1, nullptr, 0);
+    if (n <= 1) {
+        return {};
+    }
+    std::wstring raw(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, buf, -1, raw.data(), n);
+    raw.resize(static_cast<size_t>(n - 1));
+    const DWORD m = ExpandEnvironmentStringsW(raw.c_str(), nullptr, 0);
+    if (m == 0) {
+        return raw;
+    }
+    std::wstring expanded(m, L'\0');
+    ExpandEnvironmentStringsW(raw.c_str(), expanded.data(), m);
+    expanded.resize(m - 1);
+    return expanded;
+}
+
 class DeviceProvider final : public vr::IServerTrackedDeviceProvider {
 public:
     vr::EVRInitError Init(vr::IVRDriverContext* pDriverContext) override
     {
         VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
+        const std::wstring dataDirOverride = DataDirSetting();
+        log::SetDataDirectory(dataDirOverride);
         log::Init();
         VRCR_LOG("vrchatrecal %s loaded (pid %lu)", Version(), GetCurrentProcessId());
+        if (!dataDirOverride.empty()) {
+            VRCR_LOG("data folder from setting %s.data_dir", kSettingsSection);
+        }
         pose_state::Reset();
         device_map::Reset();
         if (!hooks::Install()) {
             VRCR_LOG("pose hook unavailable: %s", hooks::GetStatus().error.c_str());
+        }
+        try {
+            m_controller.Init(std::filesystem::path(log::DataDirectory()));
+        } catch (const std::exception& ex) {
+            VRCR_LOG("controller init failed: %s", ex.what());
+        } catch (...) {
+            VRCR_LOG("controller init failed");
         }
         return vr::VRInitError_None;
     }
@@ -36,6 +87,11 @@ public:
     void Cleanup() override
     {
         VRCR_LOG("vrchatrecal cleanup");
+        try {
+            m_controller.Shutdown();
+        } catch (...) {
+            VRCR_LOG("controller shutdown: exception");
+        }
         hooks::Uninstall();
         log::Shutdown();
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
@@ -48,11 +104,14 @@ public:
         try {
             PollEvents();
             device_map::RefreshDeviceInfo();
+            m_controller.RunFrame();
             const int64_t now = pose_state::SteadyNowNs();
             if (now - m_lastDeviceLogNs >= kDeviceLogIntervalNs) {
                 m_lastDeviceLogNs = now;
                 device_map::LogDeviceList();
             }
+        } catch (const std::exception& ex) {
+            VRCR_LOG("RunFrame: exception: %s", ex.what());
         } catch (...) {
             VRCR_LOG("RunFrame: exception");
         }
@@ -80,6 +139,7 @@ private:
     }
 
     int64_t m_lastDeviceLogNs = 0;
+    Controller m_controller;
 };
 
 DeviceProvider g_provider;
