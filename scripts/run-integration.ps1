@@ -61,10 +61,14 @@ if ($rc -eq 2) { Write-Host 'REFUSED: SteamVR is in use.' -ForegroundColor Red; 
 $stateDir = Join-Path $env:LOCALAPPDATA 'VRChatRecalibrator\steamvr-test'
 $expected = @()
 $registered = @()
+$appConfig = $null
+$driverDirs = @()
 if ($rc -eq 0) {
     $state = [IO.File]::ReadAllText((Join-Path $stateDir 'state.json')) | ConvertFrom-Json
     $expected = @($state.backups)
     $registered = @($state.registered)
+    $appConfig = $state.vrappconfig
+    $driverDirs = @($state.driverConfigDirs)
 }
 
 $results = @()
@@ -100,6 +104,23 @@ try {
         if (Test-Path -LiteralPath $b.target) { $hash = (Get-FileHash -LiteralPath $b.target -Algorithm SHA256).Hash }
         if ($hash -ne $b.hash) { $problems += "$($b.target) differs from the backup" }
     }
+    if ($rc -eq 0 -and $appConfig) {
+        # vrappconfig\ (autolaunch flags): same files with the same bytes, nothing added.
+        $want = @{}
+        foreach ($f in @($appConfig.files)) { if ($f) { $want[[string]$f.name] = [string]$f.hash } }
+        $have = @()
+        if (Test-Path -LiteralPath $appConfig.dir) { $have = @(Get-ChildItem -LiteralPath $appConfig.dir -File -Force) }
+        foreach ($f in $have) {
+            if (-not $want.ContainsKey($f.Name)) { $problems += "$($f.FullName) was created during the run" }
+            elseif ((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash -ne $want[$f.Name]) { $problems += "$($f.FullName) differs from the backup" }
+        }
+        foreach ($n in $want.Keys) { if (-not ($have | Where-Object { $_.Name -eq $n })) { $problems += "$(Join-Path $appConfig.dir $n) is missing" } }
+    }
+    foreach ($d in $driverDirs) {
+        if ($d -and -not [bool]$d.existed -and (Test-Path -LiteralPath $d.path)) { $problems += "$($d.path) was left behind" }
+    }
+    $sv = @(Get-Process -Name vrserver, vrmonitor, vrcompositor, vrstartup -ErrorAction SilentlyContinue)
+    if ($sv.Count -gt 0) { $problems += "SteamVR still running: $(($sv | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ', ')" }
     $paths = [IO.File]::ReadAllText((Join-Path $env:LOCALAPPDATA 'openvr\openvrpaths.vrpath')) | ConvertFrom-Json
     foreach ($r in $registered) {
         foreach ($e in @($paths.external_drivers)) {

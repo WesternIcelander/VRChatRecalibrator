@@ -157,9 +157,11 @@ What `start` does:
    left over from an interrupted run is stopped and cleaned up first.
 2. Finds Steam/SteamVR through `%LOCALAPPDATA%\openvr\openvrpaths.vrpath` (`runtime`, `config`),
    falling back to `HKCU\Software\Valve\Steam\SteamPath`.
-3. Copies `steamvr.vrsettings`, `chaperone_info.vrchap` and `openvrpaths.vrpath` to
-   `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\` and writes `state.json` there *before*
-   changing anything.
+3. Copies `steamvr.vrsettings`, `chaperone_info.vrchap`, `openvrpaths.vrpath` and every file of
+   `<config>\vrappconfig\` to `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\` (copies verified by
+   hash) and writes `state.json` there *before* changing anything. It also records whether
+   `<config>\testrig\` and `<config>\vrchatrecal\` exist (vrserver creates a config folder for every
+   loaded driver).
 4. Writes test settings: `steamvr.forcedDriver = "testrig"`, `activateMultipleDrivers = true`,
    `requireHmd`, no home app / mirror, `driver_testrig` and `driver_vrchatrecal` sections (plus
    overrides), tracker roles `/devices/testrig/testrig-*` (waist, chest, feet, knees, elbows), and
@@ -167,18 +169,31 @@ What `start` does:
    headset or SlimeVR/Virtual Desktop driver is activated.
    `driver_vrchatrecal.data_dir` points to `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\data\`,
    which is emptied first (see "Driver data folder" below).
+   Sets `"autolaunch": false` in every `vrappconfig\*.vrappconfig` that has `true`, so SteamVR does
+   not start the user's overlay apps (see below).
 5. `vrpathreg adddriver` for `build/testrig/testrig` and `build/package/vrchatrecal` (other
    registered folders whose manifest is named `testrig`/`vrchatrecal` are unregistered for the run).
-6. Starts `vrstartup.exe` and waits (vrprobe) until `testrig-hmd` is tracked, then records the PIDs
-   and start times of the SteamVR processes. On failure it runs `stop` and exits 1.
+6. Starts `vrstartup.exe` and waits (vrprobe) until `testrig-hmd` is tracked, records the PIDs and
+   start times of the SteamVR processes, then waits until the session has **settled** (≤ 60 s,
+   typically ~10 s after launch): `vrcompositor` running, no new SteamVR process for 5 s (room setup,
+   web helpers), `testrig-left`/`-right` have their hand roles, the vrchatrecal pipe exists. It fails
+   if `vrserver.txt` logs an `auto launch dashboard` line for this session or SteamVR started a child
+   process outside the SteamVR folder (an auto-launched app). On failure it runs `stop` and exits 1.
 
-What `stop` does (also after failed tests): closes only this session's SteamVR processes (the
-recorded `vrserver` and everything started during its lifetime): gracefully first with the
-testrig pipe command `quit` (falls back to closing the `vrmonitor` window), then terminates what
-is left after ~30 s. It then watches for 10 s for a relaunched SteamVR (see below) and closes that
-too. Then `vrpathreg removedriver` for both folders (re-adds temporarily removed ones), restores the
-backed-up files byte-identically and verifies hashes and registrations. If anything is off it
-keeps `state.json` and exits 1; otherwise the backups move to `last-run\`.
+What `stop` does (also after failed tests): records the apps SteamVR launched (non-SteamVR child
+processes of the session), closes only this session's SteamVR processes (the recorded `vrserver`
+and everything started during its lifetime): gracefully first with the testrig pipe command `quit`
+(falls back to closing the `vrmonitor` window), then terminates what is left after ~30 s. Leftover
+processes of this repository's `build\` (overlay, vrprobe, ipc_cli) are terminated. It then waits up
+to 40 s for the launched apps to exit (never kills them; warns) and watches until 10 s after the
+last one is gone for a relaunched SteamVR (see below), which it adopts and closes too. Then
+`vrpathreg removedriver` for both folders (re-adds temporarily removed ones), restores the backed-up
+files byte-identically (`vrappconfig\`: every file put back, files created during the run deleted),
+removes `<config>\testrig\` / `<config>\vrchatrecal\` unless they existed before, verifies hashes and
+registrations, and reports a SteamVR that was started after the quit and is still running. If
+anything is off it keeps `state.json` and exits 1; otherwise the backups move to `last-run\`.
+`run-integration.ps1`'s `post_stop_restore` checks the same (settings, chaperone, vrappconfig,
+driver config folders, registrations, no SteamVR running).
 
 Real SteamVR behaviour found in the first test-mode runs:
 
@@ -188,22 +203,38 @@ Real SteamVR behaviour found in the first test-mode runs:
   down gracefully ("[vrserver] Graceful exit" in `vrserver.txt`): every driver's `Cleanup` runs
   (vrchatrecal logs `hooks: removed (N pose calls seen)` while other drivers are still loaded) and
   apps get `VREvent_Quit`. A killed vrserver never runs `Cleanup`.
-- SteamVR in test mode still auto-launches the user's overlay apps (e.g. OVR Toolkit, Desktop+,
-  OpenVR-AdvancedSettings) and `steamvr_room_setup` (the testrig universe has no chaperone). They
-  exit with SteamVR, except room setup, which can outlive a SteamVR that quit during startup; it
-  is in the script's SteamVR process list so it is closed with the run.
-- An auto-launched app that is still starting while SteamVR quits calls `VR_Init`, which starts a
-  **new** SteamVR. If the settings are not restored yet, that SteamVR runs in test mode (testrig and
+- SteamVR auto-launches every app whose `<config>\vrappconfig\<app key>.vrappconfig` has
+  `"autolaunch": true` (here OpenVR-AdvancedSettings `steam.overlay.1009850`, OVR Toolkit
+  `steam.overlay.1068820`, Desktop+ `steam.overlay.1494460`), also in test mode: once the compositor
+  is up it sends `VRMsg_StartAutolaunchOverlays` and vrserver logs `Started auto launch dashboard
+  <app key>.` There is no global setting for this (the only related keys in `default.vrsettings` /
+  `settingsschema.vrsettings` are `autoLaunchSteamVROnButtonPress` and
+  `dashboard/allowDashboardAutoLaunchWithSteamVRHome`). Apps without a vrappconfig file are not
+  auto-launched. Hence `start` turns the flags off for the run and `stop` restores the folder (which
+  also undoes the `last_launch_time` vrserver writes there, e.g. for room setup). Removing the
+  manifests from `appconfig.json` would also work but that file is owned and rewritten by the Steam
+  client while SteamVR starts.
+- SteamVR also launches `steamvr_room_setup` (the testrig universe has no chaperone; not an
+  autolaunch app, it comes with its `UnityCrashHandler64` child). Room setup can outlive a SteamVR that
+  quit during startup; it is in the script's SteamVR process list so it is closed with the run.
+- Every start of SteamVR makes the Steam client rewrite `<config>\config.vdf`,
+  `steamapps.vrmanifest`, `appconfig.json` and `virtualgamepadinfo.txt` (same content in a
+  start/stop cycle; these are Steam's files and normal SteamVR starts do the same, so they are not
+  restored).
+- Before autolaunch was disabled: an auto-launched app that is still starting while SteamVR quits
+  calls `VR_Init`, which starts a **new** SteamVR. If the settings are not restored yet, that SteamVR runs in test mode (testrig and
   vrchatrecal loaded, every other driver disabled) and writes the test settings back into
   `steamvr.vrsettings` while running and when it exits (it also records the testrig HMD as
-  `LastKnown` HMD). `stop` waits for 10 s after the quit and adopts any SteamVR process started since
-  the quit into the run (state file), closes it the same way and only then restores the files.
+  `LastKnown` HMD). `stop` (see above) waits for the launched apps to exit and adopts any SteamVR
+  process started since the quit into the run (state file), closes it the same way and only then
+  restores the files.
   If such a SteamVR is ever left running, close it and run `steamvr-test.ps1 stop` again
   afterwards (`state.json` is kept until a clean restore).
 - vrserver writes `steamvr.vrsettings` during every test-mode run (GPU speed, `LastKnown` HMD), so
   the byte-identical restore after the processes have exited is required, not just a precaution.
 - Controller roles (`GetControllerRoleForTrackedDeviceIndex`) are assigned a moment after the
-  devices are activated; right after `start` vrprobe may still report `none` (01 waits for them).
+  devices are activated; right after the HMD appears vrprobe may still report `none` (`start` now
+  waits for them while settling; 01 still checks).
 
 Tests are PowerShell scripts that throw on failure; helpers are in
 `tests/integration/lib/TestLib.ps1` (`Send-TestRig`, `Invoke-VrProbe`, `Wait-ProbeMatchesPreset`,

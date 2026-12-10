@@ -21,13 +21,22 @@
       * Registers the testrig and vrchatrecal driver folders with vrpathreg
         (other registered folders with the same driver name are unregistered
         for the run and re-registered at stop).
-      * Starts SteamVR (vrstartup.exe) and waits until vrprobe sees testrig-hmd.
-        On failure it stops again and exits 1.
+      * Backs up the whole <config>\vrappconfig\ folder and sets "autolaunch": false
+        in every *.vrappconfig, so SteamVR doesn't auto-launch the user's overlay
+        apps (Desktop+, OVR Toolkit, AdvancedSettings, ...) in test mode.
+      * Starts SteamVR (vrstartup.exe), waits until vrprobe sees testrig-hmd, then
+        until the session has settled (compositor up, no new SteamVR process for
+        5 s, controller roles assigned, vrchatrecal pipe up). Fails if SteamVR
+        auto-launched an app anyway. On failure it stops again and exits 1.
     stop
       * Closes only the SteamVR processes started after the recorded start time
-        (graceful first, then terminate), unregisters the test drivers, and
-        restores the backups byte-identically (always, also after failures).
-        Verifies the result and exits 1 if anything is not as before.
+        (graceful first, then terminate), waits for apps SteamVR launched to exit
+        and adopts a SteamVR relaunched meanwhile, unregisters the test drivers, and
+        restores the backups byte-identically (always, also after failures):
+        steamvr.vrsettings, chaperone_info.vrchap, openvrpaths.vrpath, vrappconfig\*
+        (files created during the run are deleted), and removes the config folders
+        vrserver created for the test drivers. Verifies the result and exits 1 if
+        anything is not as before.
     status
       * Prints the state file and running SteamVR processes.
 
@@ -136,12 +145,17 @@ function Get-SteamVrLocations {
     if (-not $config -and $steam) { $config = Join-Path $steam 'config' }
     if (-not $runtime -or -not (Test-Path $runtime)) { throw "SteamVR runtime folder not found ($runtime)" }
     if (-not $config -or -not (Test-Path $config)) { throw "Steam config folder not found ($config)" }
+    $logDir = $null
+    if ($paths.PSObject.Properties['log'] -and $paths.log) { $logDir = @($paths.log)[0] }
+    if (-not $logDir -and $steam) { $logDir = Join-Path $steam 'logs' }
 
     return [pscustomobject]@{
         Runtime   = $runtime
         Config    = $config
         Settings  = Join-Path $config 'steamvr.vrsettings'
         Chaperone = Join-Path $config 'chaperone_info.vrchap'
+        AppConfig = Join-Path $config 'vrappconfig'
+        ServerLog = $(if ($logDir) { Join-Path $logDir 'vrserver.txt' } else { $null })
         VrPathReg = Join-Path $runtime 'bin\win64\vrpathreg.exe'
         VrStartup = Join-Path $runtime 'bin\win64\vrstartup.exe'
     }
@@ -254,18 +268,50 @@ function Load-State {
 # starts a new SteamVR. That SteamVR still reads the test settings (testrig + vrchatrecal
 # loaded, other drivers disabled) and writes them back to steamvr.vrsettings when it exits,
 # so it is part of this run: it is recorded in the state file and closed the same way.
+#
+# start now disables autolaunch, so this should not happen any more; the guard stays as a safety
+# net: before the quit it records the apps SteamVR launched (non-SteamVR child processes), waits
+# up to 30 s after the quit for them to exit (they get VREvent_Quit; they are never killed, they
+# may be the user's), and watches for a relaunch until 10 s after the last of them is gone.
+# Leftover processes of this repository's build (overlay, vrprobe, ipc_cli) are terminated.
+# Sets $script:FirstQuitUtc for the check after the restore.
+$script:FirstQuitUtc = $null
 function Stop-OurSteamVr($State) {
     for ($round = 0; $round -lt 4; $round++) {
         $quitAtUtc = [DateTime]::UtcNow
+        if (-not $script:FirstQuitUtc) { $script:FirstQuitUtc = $quitAtUtc }
+        $apps = Get-LaunchedApps $State
+        if ($apps.Count -gt 0) {
+            Write-Info ("apps launched by this SteamVR: " + (($apps | ForEach-Object { "$($_.name)($($_.id))" }) -join ', '))
+        }
         if (-not (Stop-OurSteamVrOnce $State)) { return }
+        foreach ($c in (Get-RepoBuildProcesses)) {
+            Write-Info "terminating leftover test process $($c.Name) ($($c.ProcessId))"
+            try { Stop-Process -Id $c.ProcessId -Force -ErrorAction Stop } catch { }
+        }
         $relaunched = @()
-        $deadline = (Get-Date).AddSeconds(10)
-        while ((Get-Date) -lt $deadline) {
+        $appsGoneAt = $null
+        $hardDeadline = (Get-Date).AddSeconds(40)
+        while ((Get-Date) -lt $hardDeadline) {
             $relaunched = @((Get-SteamVrProcesses) | Where-Object { $_.StartUtc -and $_.StartUtc -ge $quitAtUtc.AddSeconds(-1) })
             if ($relaunched.Count -gt 0) { break }
+            $alive = @($apps | Where-Object { Test-ProcessAlive $_ })
+            if ($alive.Count -eq 0) {
+                if (-not $appsGoneAt) { $appsGoneAt = Get-Date }
+                if (((Get-Date) - $appsGoneAt).TotalSeconds -ge 10) { break }
+            } else {
+                $appsGoneAt = $null
+            }
             Start-Sleep -Milliseconds 500
         }
-        if ($relaunched.Count -eq 0) { return }
+        if ($relaunched.Count -eq 0) {
+            $alive = @($apps | Where-Object { Test-ProcessAlive $_ })
+            if ($alive.Count -gt 0) {
+                Write-Warn ("apps SteamVR launched are still running 40 s after it quit (not closing them): " +
+                    (($alive | ForEach-Object { "$($_.name)($($_.id))" }) -join ', '))
+            }
+            return
+        }
         # Give the new vrserver a moment to appear, then adopt everything started since the quit.
         Start-Sleep -Seconds 3
         $relaunched = @((Get-SteamVrProcesses) | Where-Object { $_.StartUtc -and $_.StartUtc -ge $quitAtUtc.AddSeconds(-1) })
@@ -345,6 +391,156 @@ function Send-TestRigQuit {
     }
 }
 
+# --- vrappconfig (per-app autolaunch) ------------------------------------------------
+# SteamVR auto-launches every app whose <config>\vrappconfig\<appkey>.vrappconfig has
+# "autolaunch": true (the compositor asks vrserver to start them once it is up; there is no global
+# setting). start backs up the whole folder byte for byte and sets those flags to false; stop puts
+# every file back byte-identically and deletes files created during the run. vrserver also writes
+# last_launch_time into these files (e.g. for room setup), which the restore undoes too.
+
+# Copies every file of the vrappconfig folder into $BackupDir; returns the state entry.
+function Backup-AppConfig([string]$Dir, [string]$BackupDir) {
+    if (Test-Path -LiteralPath $BackupDir) { Remove-Item -Recurse -Force -LiteralPath $BackupDir }
+    New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
+    $existed = Test-Path -LiteralPath $Dir
+    $files = @()
+    if ($existed) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $Dir -File -Force)) {
+            $bak = Join-Path $BackupDir $f.Name
+            Copy-Item -LiteralPath $f.FullName -Destination $bak -Force
+            $hash = Get-FileHashOrNull $f.FullName
+            if ((Get-FileHashOrNull $bak) -ne $hash) { throw "backup of $($f.FullName) is not identical" }
+            $files += [pscustomobject]@{ name = $f.Name; hash = $hash }
+        }
+    }
+    return [pscustomobject]@{ dir = $Dir; backup = $BackupDir; existed = $existed; files = $files }
+}
+
+# Sets "autolaunch": true -> false in every *.vrappconfig; returns the changed app keys.
+function Disable-AppAutolaunch([string]$Dir) {
+    $changed = @()
+    if (-not (Test-Path -LiteralPath $Dir)) { return , $changed }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Filter '*.vrappconfig' -File -Force)) {
+        $text = [IO.File]::ReadAllText($f.FullName)
+        $new = [regex]::Replace($text, '("autolaunch"\s*:\s*)true', '${1}false')
+        if ($new -ne $text) {
+            [IO.File]::WriteAllText($f.FullName, $new, $Utf8NoBom)
+            $changed += $f.BaseName
+        }
+    }
+    return , $changed
+}
+
+# Restores the vrappconfig folder from the state entry. Returns a list of problems.
+function Restore-AppConfig($Entry) {
+    $problems = @()
+    $want = @{}
+    foreach ($f in @($Entry.files)) { if ($f) { $want[[string]$f.name] = [string]$f.hash } }
+    if (Test-Path -LiteralPath $Entry.dir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $Entry.dir -File -Force)) {
+            if (-not $want.ContainsKey($f.Name)) {
+                Remove-Item -LiteralPath $f.FullName -Force
+                Write-Info "removed $($f.FullName) (created during the run)"
+            }
+        }
+    } elseif ($want.Count -gt 0) {
+        New-Item -ItemType Directory -Force -Path $Entry.dir | Out-Null
+    }
+    $restored = 0
+    foreach ($name in $want.Keys) {
+        $target = Join-Path $Entry.dir $name
+        if ((Get-FileHashOrNull $target) -ne $want[$name]) {
+            Copy-Item -LiteralPath (Join-Path $Entry.backup $name) -Destination $target -Force
+            $restored++
+        }
+        if ((Get-FileHashOrNull $target) -ne $want[$name]) { $problems += "restore failed: $target" }
+    }
+    if (-not $Entry.existed -and (Test-Path -LiteralPath $Entry.dir) -and
+        @(Get-ChildItem -LiteralPath $Entry.dir -Force).Count -eq 0) {
+        Remove-Item -LiteralPath $Entry.dir -Force
+    }
+    if ($problems.Count -eq 0) { Write-Info "restored $($Entry.dir) ($($want.Count) files verified, $restored rewritten)" }
+    return , $problems
+}
+
+# vrserver creates <config>\<driver name>\ for every loaded driver. The ones of the test drivers are
+# removed at stop unless they existed before the run.
+function Get-DriverConfigDirs($Loc) {
+    $list = @()
+    foreach ($n in @('testrig', 'vrchatrecal')) {
+        $p = Join-Path $Loc.Config $n
+        $list += [pscustomobject]@{ path = $p; existed = (Test-Path -LiteralPath $p) }
+    }
+    return , $list
+}
+
+# "auto launch dashboard" lines vrserver.txt has logged since $SinceUtc, e.g.
+# "Thu Dec 10 2026 04:10:13.199 [Info] - Started auto launch dashboard steam.overlay.1009850."
+function Get-AutolaunchLogLines($Loc, [DateTime]$SinceUtc) {
+    $hits = @()
+    if (-not $Loc.ServerLog -or -not (Test-Path -LiteralPath $Loc.ServerLog)) { return , $hits }
+    $since = $SinceUtc.ToLocalTime().AddSeconds(-1)
+    $fs = New-Object System.IO.FileStream($Loc.ServerLog, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+        [IO.FileShare]'ReadWrite, Delete')
+    try {
+        $sr = New-Object System.IO.StreamReader($fs)
+        while ($null -ne ($l = $sr.ReadLine())) {
+            if ($l -notmatch 'auto launch') { continue }
+            $t = [DateTime]::MinValue
+            if ($l.Length -ge 28 -and [DateTime]::TryParseExact($l.Substring(0, 28), 'ddd MMM dd yyyy HH:mm:ss.fff',
+                    [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$t) -and $t -ge $since) {
+                $hits += $l
+            }
+        }
+    } finally { $fs.Dispose() }
+    return , $hits
+}
+
+# Non-SteamVR processes started by this run's SteamVR processes (apps SteamVR launched: room
+# setup is a SteamVR process; anything else would be an auto-launched user app).
+function Get-LaunchedApps($State) {
+    $ours = Get-OurProcesses $State
+    $list = @()
+    if ($ours.Count -eq 0) { return , $list }
+    $parents = @{}
+    foreach ($p in $ours) { $parents[[int]$p.Id] = $p.StartUtc }
+    foreach ($c in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        $ppid = [int]$c.ParentProcessId
+        if (-not $parents.ContainsKey($ppid)) { continue }
+        $name = [IO.Path]::GetFileNameWithoutExtension([string]$c.Name)
+        if ($SteamVrProcessNames -contains $name) { continue }
+        $created = $null
+        try { $created = $c.CreationDate.ToUniversalTime() } catch { }
+        # PID reuse: a child must be younger than its parent.
+        if (-not $created -or $created -lt $parents[$ppid]) { continue }
+        $list += [pscustomobject]@{ name = $name; id = [int]$c.ProcessId; startUtcTicks = $created.Ticks; path = [string]$c.ExecutablePath }
+    }
+    return , $list
+}
+
+function Test-ProcessAlive($Entry) {
+    $p = Get-Process -Id ([int]$Entry.id) -ErrorAction SilentlyContinue
+    if (-not $p) { return $false }
+    try { return [Math]::Abs($p.StartTime.ToUniversalTime().Ticks - [long]$Entry.startUtcTicks) -lt [TimeSpan]::TicksPerSecond }
+    catch { return $true }
+}
+
+# Processes of this repository's build (overlay, vrprobe, ipc_cli) that tests may have left running.
+function Get-RepoBuildProcesses {
+    $buildDir = [IO.Path]::GetFullPath((Join-Path $RepoRoot 'build')).TrimEnd('\') + '\'
+    $list = @()
+    foreach ($c in @(Get-CimInstance Win32_Process -Filter "Name='vrchatrecal_overlay.exe' OR Name='vrprobe.exe' OR Name='ipc_cli.exe'" -ErrorAction SilentlyContinue)) {
+        $path = [string]$c.ExecutablePath
+        if ($path -and $path.StartsWith($buildDir, [StringComparison]::OrdinalIgnoreCase)) { $list += $c }
+    }
+    return , $list
+}
+
+function Test-PipeExists([string]$Name) {
+    try { return @([IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -ieq "\\.\pipe\$Name" }).Count -gt 0 }
+    catch { return $false }
+}
+
 function Restore-File([string]$Target, [string]$Backup, [bool]$Existed) {
     if ($Existed) {
         Copy-Item -LiteralPath $Backup -Destination $Target -Force
@@ -378,6 +574,17 @@ function Invoke-Restore($State) {
         if ($now -ne $b.hash) { $problems += "restore failed: $($b.target)" }
         else { Write-Info "restored $($b.target)" }
     }
+    if ($State.PSObject.Properties['vrappconfig'] -and $State.vrappconfig) {
+        $problems += Restore-AppConfig $State.vrappconfig
+    }
+    if ($State.PSObject.Properties['driverConfigDirs']) {
+        foreach ($d in @($State.driverConfigDirs)) {
+            if (-not $d -or [bool]$d.existed -or -not (Test-Path -LiteralPath $d.path)) { continue }
+            Remove-Item -Recurse -Force -LiteralPath $d.path
+            if (Test-Path -LiteralPath $d.path) { $problems += "could not remove $($d.path)" }
+            else { Write-Info "removed $($d.path) (created by vrserver for a test driver)" }
+        }
+    }
 
     # openvrpaths: our folders must be gone, the rest as before.
     foreach ($p in @($State.registered)) {
@@ -406,6 +613,7 @@ function Invoke-Restore($State) {
 }
 
 function Invoke-Stop {
+    $script:FirstQuitUtc = $null
     $state = Load-State
     if (-not $state) {
         Write-Info 'no test-mode state found; nothing to stop'
@@ -414,6 +622,15 @@ function Invoke-Stop {
     $problems = @()
     try { Stop-OurSteamVr $state } catch { $problems += "$_" }
     try { $problems += Invoke-Restore $state } catch { $problems += "restore error: $_" }
+    # A SteamVR started after the quit and still running now was not adopted by the guard: it may
+    # have read the test settings. Report it; the user (or a second 'stop') has to deal with it.
+    if ($script:FirstQuitUtc) {
+        $late = @((Get-SteamVrProcesses) | Where-Object { $_.StartUtc -and $_.StartUtc -ge $script:FirstQuitUtc.AddSeconds(-1) })
+        if ($late.Count -gt 0) {
+            $problems += ("SteamVR was started again after this run quit and is still running: " +
+                (($late | ForEach-Object { "$($_.Name)($($_.Id))" }) -join ', '))
+        }
+    }
 
     if ($problems.Count -gt 0) {
         foreach ($p in $problems) { Write-Warn $p }
@@ -425,11 +642,56 @@ function Invoke-Stop {
     if (Test-Path $last) { Remove-Item -Recurse -Force $last }
     New-Item -ItemType Directory -Force -Path $last | Out-Null
     Get-ChildItem $StateDir -File | Move-Item -Destination $last -Force
+    $appBak = Join-Path $StateDir 'vrappconfig.bak'
+    if (Test-Path -LiteralPath $appBak) { Move-Item -LiteralPath $appBak -Destination $last -Force }
     Write-Info 'stopped; settings and registrations restored'
     return 0
 }
 
 # --- start -----------------------------------------------------------------
+
+# Waits until the test-mode session has settled, so tests don't race SteamVR's own startup:
+# vrcompositor is up, no SteamVR process has started for $SettleQuietSeconds (room setup, web
+# helpers, ...), controller roles are assigned, the vrchatrecal pipe exists. Throws if SteamVR
+# auto-launched an app (vrserver.txt "auto launch dashboard", or a non-SteamVR child process).
+$SettleQuietSeconds = 5
+function Wait-SessionSettled($State, $Loc) {
+    $launchUtc = [DateTime]::new([long]$State.startedUtcTicks, [DateTimeKind]::Utc)
+    $runtimeDir = [IO.Path]::GetFullPath($Loc.Runtime).TrimEnd('\') + '\'
+    $deadline = (Get-Date).AddSeconds(60)
+    $probeOut = Join-Path $StateDir 'settle-probe.json'
+    while ($true) {
+        $why = @()
+        $auto = Get-AutolaunchLogLines $Loc $launchUtc
+        if ($auto.Count -gt 0) { throw ("SteamVR auto-launched apps despite autolaunch=false: " + ($auto -join ' | ')) }
+        foreach ($a in (Get-LaunchedApps $State)) {
+            if ($a.path -and -not $a.path.StartsWith($runtimeDir, [StringComparison]::OrdinalIgnoreCase) -and
+                -not $a.path.StartsWith($env:windir, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "SteamVR started an app that is not part of SteamVR: $($a.name) ($($a.id)) $($a.path)"
+            }
+        }
+        $ours = Get-OurProcesses $State
+        if (@($ours | Where-Object { $_.Name -eq 'vrcompositor' }).Count -eq 0) { $why += 'vrcompositor not running' }
+        $newest = ($ours | ForEach-Object { $_.StartUtc } | Measure-Object -Maximum).Maximum
+        if ($newest -and ([DateTime]::UtcNow - $newest).TotalSeconds -lt $SettleQuietSeconds) { $why += 'SteamVR processes still starting' }
+        if (-not $NoVrchatrecal -and -not (Test-PipeExists 'VRChatRecalibrator')) { $why += 'vrchatrecal pipe not up' }
+        & $VrProbe --timeout 5 --out $probeOut | Out-Null
+        if ($LASTEXITCODE -ne 0) { $why += "vrprobe exit $LASTEXITCODE" }
+        else {
+            foreach ($d in @((Read-JsonFile $probeOut).devices)) {
+                if (-not $d.connected) { continue }
+                if ($d.serial -eq 'testrig-left' -and $d.role -ne 'left') { $why += 'testrig-left has no left role yet' }
+                if ($d.serial -eq 'testrig-right' -and $d.role -ne 'right') { $why += 'testrig-right has no right role yet' }
+            }
+        }
+        if ($why.Count -eq 0) {
+            Write-Info ("session settled {0:F1} s after launch" -f ([DateTime]::UtcNow - $launchUtc).TotalSeconds)
+            return
+        }
+        if ((Get-Date) -gt $deadline) { throw ("SteamVR did not settle within 60 s: " + ($why -join '; ')) }
+        Start-Sleep -Milliseconds 500
+    }
+}
 
 function Invoke-Start {
     $loc = Get-SteamVrLocations
@@ -476,11 +738,17 @@ function Invoke-Start {
     foreach ($f in @($loc.Settings, $loc.Chaperone)) {
         $bak = Join-Path $StateDir ((Split-Path -Leaf $f) + '.bak')
         $existed = Test-Path -LiteralPath $f
-        if ($existed) { Copy-Item -LiteralPath $f -Destination $bak -Force }
-        $backups += [pscustomobject]@{ target = $f; backup = $bak; existed = $existed; hash = (Get-FileHashOrNull $f) }
+        $hash = Get-FileHashOrNull $f
+        if ($existed) {
+            Copy-Item -LiteralPath $f -Destination $bak -Force
+            if ((Get-FileHashOrNull $bak) -ne $hash) { throw "backup of $f is not identical" }
+        }
+        $backups += [pscustomobject]@{ target = $f; backup = $bak; existed = $existed; hash = $hash }
     }
     $pathsBak = Join-Path $StateDir 'openvrpaths.vrpath.bak'
     Copy-Item -LiteralPath $OpenVrPaths -Destination $pathsBak -Force
+    if ((Get-FileHashOrNull $pathsBak) -ne (Get-FileHashOrNull $OpenVrPaths)) { throw "backup of $OpenVrPaths is not identical" }
+    $appConfig = Backup-AppConfig $loc.AppConfig (Join-Path $StateDir 'vrappconfig.bak')
 
     $toRegister = @((Resolve-Path $TestrigPath).Path)
     if (-not $NoVrchatrecal) { $toRegister += (Resolve-Path $DriverPath).Path }
@@ -500,6 +768,8 @@ function Invoke-Start {
         openvrpaths     = [pscustomobject]@{ backup = $pathsBak; hash = (Get-FileHashOrNull $OpenVrPaths) }
         registered      = $toRegister
         unregistered    = $toUnregister
+        vrappconfig     = $appConfig
+        driverConfigDirs = (Get-DriverConfigDirs $loc)
     }
     Save-State $state
 
@@ -539,6 +809,8 @@ function Invoke-Start {
         }
         Write-JsonFile $loc.Settings $settings
         Write-Info "test settings written to $($loc.Settings)"
+        $noAuto = Disable-AppAutolaunch $loc.AppConfig
+        if ($noAuto.Count -gt 0) { Write-Info ("autolaunch disabled for the run: " + ($noAuto -join ', ')) }
 
         # 5. Registrations.
         foreach ($p in $toUnregister) { Invoke-VrPathReg $loc 'removedriver' $p }
@@ -557,6 +829,8 @@ function Invoke-Start {
             if (Test-Path $out) { $msg = (Read-JsonFile $out).error }
             throw "SteamVR did not come up in test mode (vrprobe exit $LASTEXITCODE): $msg"
         }
+        Save-OurProcesses $state
+        Wait-SessionSettled $state $loc
         Save-OurProcesses $state
         Write-Info 'SteamVR is running in test mode'
         return 0
