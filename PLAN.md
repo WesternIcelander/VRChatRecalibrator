@@ -155,7 +155,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 
 ### Phase 8 — Trigger detection (read-only)
 
-- [ ] **8.1** Hook `IVRDriverInput::CreateScalarComponent`/`CreateBooleanComponent` (map handle → container + path for `/input/trigger/value` and `/input/trigger/click`, container → device index → hand role) and `UpdateScalarComponent`/`UpdateBooleanComponent` (record latest trigger value per hand). Arguments and return values always pass through untouched.
+- [x] **8.1** Hook `IVRDriverInput::CreateScalarComponent`/`CreateBooleanComponent` (map handle → container + path for `/input/trigger/value` and `/input/trigger/click`, container → device index → hand role) and `UpdateScalarComponent`/`UpdateBooleanComponent` (record latest trigger value per hand). Arguments and return values always pass through untouched.
 - [ ] **8.2** Load order: if trigger components were created before the hooks were installed, report "trigger detection unavailable" in status so timer mode is used. Integration test both orders with the testrig's delayed device creation; investigate whether `vrchatrecal` can load before controller drivers and document the result.
 - [ ] **8.3** End logic in ACTIVE: both triggers released (< 0.2) → both above `trigger_threshold` → wait `trigger_confirm_delay_ms` → IDLE; timer mode ignores triggers; hard timeout always applies.
 - [ ] **8.4** Integration tests with testrig trigger input: left/right mapping correct; held triggers at activation don't end fake mode until released and pulled again; one trigger alone doesn't end it; timer mode ends after `timer_seconds`.

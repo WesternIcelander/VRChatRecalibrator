@@ -367,3 +367,40 @@ replayed headset at the recorded standing height, the elbow passing through; tur
 the headset keeps the heading and moves the anchor; `cancel` brings the real poses back within
 2 s. Also: arm + dashboard close → ACTIVE, testrig `submit_mode on_change` (replay and the return
 to real poses via re-submission), timer mode (3 s) and the 30 s hard timeout.
+
+## Trigger detection (driver)
+
+`driver/trigger_watch.*` hooks `IVRDriverInput::CreateBooleanComponent`, `CreateScalarComponent`,
+`UpdateBooleanComponent` and `UpdateScalarComponent` at `Init` (right after the pose hook, same
+MinHook registry, removed by `hooks::Uninstall`):
+
+- Vtable indexes are probed from the header (`VtableIndex`, 0-3 in every `IVRDriverInput` version).
+  Versions looked up, newest first: `IVRDriverInput_005` (header), `_004`, `_003`, `_002`, `_001`;
+  every `GetGenericInterface` result is logged and each distinct function is hooked once (a version
+  whose functions are the same as an earlier one's is logged as "already hooked"). Same reasoning as
+  the pose hook: the function bodies are patched, so every driver's calls on its own input object
+  run through the detours. Log: `trigger: input hooks active (IVRDriverInput_005, ...)`.
+- Detours start with `DetourGuard` (a shim of an old version forwarding into the hooked newest
+  function is processed once) and pass every argument and return value through untouched. Create:
+  after the original returned `VRInputError_None`, the handle is recorded in `driver/trigger_state.*`
+  (core, unit-tested): a fixed 4096-entry lock-free hash set of every boolean/scalar handle created
+  since `Init`, plus up to 32 trigger slots for `/input/trigger/value` and `/input/trigger/click`
+  (handle, property container, kind). Update: hash lookup, then an atomic store of the value (click:
+  1/0) and an update counter. No allocation, no lock, no logging in the detours.
+- `RunFrame` (`trigger_watch::RunFrame`, after `device_map::RefreshDeviceInfo`) maps each trigger
+  component's property container to a device index by comparing with
+  `TrackedDeviceToPropertyContainer(index)` of the devices `device_map` knows (at most every 250 ms
+  while something is unmapped), logs `trigger: /input/trigger/value of testrig-left [1] (role left), handle ...`,
+  and computes each hand's level from the devices whose role hint is LeftHand / RightHand
+  (`CombineHand` in `driver/trigger_logic.*`: the highest value component; the click, 1/0, when the
+  hand has no value component or its value never updated while the click did). Status `triggers`:
+  `left` / `right` levels, `available` when both hands have a trigger component.
+
+Offline check (harness 3 = harness 2 + fake `IVRDriverInput`: a `_005` object and a `_003` shim class
+with its own functions forwarding into the `_005` object, `_004`/`_002`/`_001` not offered): 8 hooks
+installed (4 per distinct class); components created through either object are mapped to the fake
+left/right controllers and a tracker (ignored for the hands); the fake receives exactly the
+arguments the caller passed (handle, value, time offset, scalar type/units) exactly once even through
+the shim, and the caller gets the fake's handle and error codes (`InvalidParam` on a failing create,
+`InvalidHandle` on a bad update); status shows `left` 0.5 / `right` 1.0 (click only) and follows
+changes. Components created before the DLL's `Init` are not seen (status unavailable).

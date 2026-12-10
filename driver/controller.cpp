@@ -10,6 +10,7 @@
 #include "pose_math_driver.h"
 #include "pose_state.h"
 #include "replay.h"
+#include "trigger_watch.h"
 #include "version.h"
 
 namespace vrcr {
@@ -209,8 +210,11 @@ ipc::Status Controller::BuildStatus(double now) const
     s.hooks.interface_version = hs.poseHookVersions.empty() ? std::string() : hs.poseHookVersions.front();
     s.hooks.error = hs.error;
 
-    s.triggers.available = false;
-    s.triggers.reason = "not implemented";
+    const trigger_watch::Status& ts = trigger_watch::Current();
+    s.triggers.available = ts.available;
+    s.triggers.reason = ts.reason;
+    s.triggers.left = ts.left;
+    s.triggers.right = ts.right;
 
     const std::vector<device_map::DeviceInfo> devices = device_map::Devices();
     auto connectedNow = [](uint32_t index) {

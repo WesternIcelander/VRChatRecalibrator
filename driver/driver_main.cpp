@@ -16,6 +16,7 @@
 #include "log.h"
 #include "pose_state.h"
 #include "replay.h"
+#include "trigger_watch.h"
 #include "version.h"
 
 #define HMD_DLL_EXPORT extern "C" __declspec(dllexport)
@@ -75,6 +76,9 @@ public:
         if (!hooks::Install()) {
             VRCR_LOG("pose hook unavailable: %s", hooks::GetStatus().error.c_str());
         }
+        // Input components created from now on are seen; ones created before
+        // (drivers loaded earlier) are not (8.2).
+        trigger_watch::Install();
         try {
             m_controller.Init(std::filesystem::path(log::DataDirectory()));
         } catch (const std::exception& ex) {
@@ -106,6 +110,7 @@ public:
         try {
             PollEvents();
             device_map::RefreshDeviceInfo();
+            trigger_watch::RunFrame();
             m_controller.RunFrame();
             const int64_t now = pose_state::SteadyNowNs();
             if (now - m_lastDeviceLogNs >= kDeviceLogIntervalNs) {
