@@ -294,3 +294,43 @@ than 3 headset samples) fails the recording (`RECORDING -> IDLE (recording faile
 headset tilted more than 45° is logged as a warning. Success is logged as
 `recording: snapshot saved to <path>: N devices (...), headset height X m, ...`. Snapshot roles:
 `hmd`, `left_hand`, `right_hand` (controller role hint), empty for trackers.
+
+## Replay (driver)
+
+`driver/replay.*` (unit-tested in `tests/unit/test_replay.cpp`), called from the pose detour in
+`hooks.cpp` right after `pose_state::Store`:
+
+- At ACTIVE entry (`Controller::EnterActive`, RunFrame thread) the anchor headset is chosen (the
+  snapshot's headset serial if it has submitted a pose, else any headset), the heading is
+  latched (`heading_mode` auto: `HeadingAuto` of the real headset rotation; fixed:
+  `StandingYawToRaw(fixed_heading_deg)`), and an immutable table (index → pose in S, heading,
+  headset index, raw-to-standing) is published through an atomic pointer. Log:
+  `replay: active, heading 180.0 deg (up), anchor headset [0] at (...); replayed: serial[index], ...; not connected: ...`.
+- The detour computes `A * snapshotPose` itself (cheap math, no lag behind the headset):
+  `A = FloorFrame(headset X/Z, heading, rawToStanding)`. For the headset's own pose the submitted
+  real pose is the anchor; other devices use the headset's latest real pose from `pose_state`.
+  If the headset pose is invalid/disconnected, the held anchor is used (last tracked headset
+  position, refreshed by `RunFrame`; at activation the headset's position then). The replayed
+  headset keeps the real X/Z at the recorded height. Devices whose real pose says
+  `deviceIsConnected=false` and devices not in the snapshot pass through unchanged. The
+  substituted pose is `MakeWorldDriverPose` (identity frames, zero velocities, valid, connected,
+  `Running_OK`), passed with `min(caller's struct size, sizeof(DriverPose_t))`.
+- No allocation, lock or throw in the detour: the replayed pose is a stack `DriverPose_t`; tables
+  are never freed while hooks are installed (`replay::ReleaseRetired()` in `Cleanup` after
+  `hooks::Uninstall`). The held anchor is a single-writer sequence lock.
+- Twice a second during ACTIVE the controller re-checks the serial → index mapping; a snapshot
+  device that appears later is added by re-publishing the table (heading and held anchor kept).
+- Leaving ACTIVE (any cause) unpublishes the table: `replay: stopped (<cause>)`.
+- Arm/activate are refused without an active pose hook, a floor transform or a headset.
+
+Heading note: in the `lying_side` preset the headset's forward (+X) and up (+Z) vectors are both
+exactly horizontal, a tie that the up/forward rule resolves to *forward* (+X), not +Z as the
+preset description suggests; any slight tilt decides it. The replayed body is self-consistent
+either way (every device, headset included, is replayed with the same heading).
+
+Offline check (harness, Debug DLL): record a standing T-pose via `ipc_cli record`, move the fake
+devices to a lying pose, `ipc_cli activate`: the fake host receives `A * snapshot` for every
+snapshot device (heading 180° from the up vector, anchor under the real headset, headset at
+recorded height), a device not in the snapshot passes through, the anchor follows the headset and
+is held while it reports invalid poses with a garbage position, `cancel` and timer mode bring
+real poses back, fixed heading 90° turns the T-pose to face −X.

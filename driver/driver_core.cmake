@@ -13,7 +13,9 @@ if(NOT TARGET vrcr_driver_core)
         "${CMAKE_CURRENT_LIST_DIR}/pose_state.h"
         "${CMAKE_CURRENT_LIST_DIR}/pose_state.cpp"
         "${CMAKE_CURRENT_LIST_DIR}/recorder.h"
-        "${CMAKE_CURRENT_LIST_DIR}/recorder.cpp")
+        "${CMAKE_CURRENT_LIST_DIR}/recorder.cpp"
+        "${CMAKE_CURRENT_LIST_DIR}/replay.h"
+        "${CMAKE_CURRENT_LIST_DIR}/replay.cpp")
     target_include_directories(vrcr_driver_core PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
     target_link_libraries(vrcr_driver_core PUBLIC vrcr_common vrcr_options openvr_headers)
 endif()

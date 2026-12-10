@@ -11,6 +11,7 @@
 #include <memory>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "config.h"
 #include "ipc_protocol.h"
@@ -46,6 +47,18 @@ private:
     // Index of the connected headset with a valid pose, or k_unTrackedDeviceIndexInvalid.
     uint32_t FindHmdIndex(bool requireValid) const;
 
+    // Replay (7.1)
+    bool CanActivate(std::string* error) const;
+    // Headset used as the replay anchor: the snapshot's headset if it is
+    // known, else any headset; must have submitted a pose. Invalid if none.
+    uint32_t FindAnchorHmdIndex() const;
+    void EnterActive();
+    void LeaveActive(TransitionCause cause);
+    // Publishes the replay table for the current serial -> index mapping.
+    void PublishReplay(bool keepHeldAnchor);
+    // Snapshot devices currently known to device_map: index per device.
+    std::vector<uint32_t> MappedSnapshotIndices() const;
+
     std::filesystem::path dataDir_;
     std::filesystem::path configPath_;
     std::filesystem::path snapshotPath_;
@@ -60,6 +73,13 @@ private:
 
     Recorder recorder_;
     uint64_t recordLastUpdates_[64] = {}; // pose_state update counters already sampled
+
+    // Replay state while ACTIVE (RunFrame thread).
+    uint32_t activeHmdIndex_ = 0xFFFFFFFFu;
+    double activeHeading_ = 0;
+    Vec3 activeAnchor_;
+    std::vector<uint32_t> activeIndices_;
+    double lastMappingCheck_ = 0;
 
     std::unique_ptr<StateMachine> sm_;
     ipc::IpcServer ipc_;

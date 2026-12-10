@@ -15,6 +15,7 @@
 #include "hooks.h"
 #include "log.h"
 #include "pose_state.h"
+#include "replay.h"
 #include "version.h"
 
 #define HMD_DLL_EXPORT extern "C" __declspec(dllexport)
@@ -93,6 +94,7 @@ public:
             VRCR_LOG("controller shutdown: exception");
         }
         hooks::Uninstall();
+        replay::ReleaseRetired(); // no detour can read a replay table any more
         log::Shutdown();
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }

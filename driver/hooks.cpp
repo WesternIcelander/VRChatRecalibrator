@@ -11,6 +11,7 @@
 
 #include "log.h"
 #include "pose_state.h"
+#include "replay.h"
 
 namespace vrcr::hooks {
 
@@ -191,14 +192,28 @@ void DetourTrackedDevicePoseUpdated(vr::IVRServerDriverHost* self, uint32_t unWh
                                     const vr::DriverPose_t& newPose, uint32_t unPoseStructSize)
 {
     DetourGuard guard;
+    // While ACTIVE, snapshot devices get the replayed pose instead (7.1). The
+    // real pose is always stored first. No allocation: `replayed` lives on
+    // the stack and the replay table is immutable.
+    vr::DriverPose_t replayed;
+    const vr::DriverPose_t* submit = &newPose;
     if (guard.Active()) {
         try {
             g_poseCalls.fetch_add(1, std::memory_order_relaxed);
-            pose_state::Store(unWhichDevice, newPose, unPoseStructSize);
+            pose_state::Store(unWhichDevice, newPose, unPoseStructSize, self);
+            if (replay::Substitute(unWhichDevice, newPose, replayed)) {
+                submit = &replayed;
+            }
         } catch (...) {
+            submit = &newPose;
         }
     }
-    g_poseOriginal[N](self, unWhichDevice, newPose, unPoseStructSize);
+    // A replayed pose is a full DriverPose_t; never claim more bytes than
+    // the caller's struct size (vrserver interprets that many).
+    const uint32_t size = submit == &newPose ? unPoseStructSize
+                                             : (unPoseStructSize < sizeof replayed ? unPoseStructSize
+                                                                                   : static_cast<uint32_t>(sizeof replayed));
+    g_poseOriginal[N](self, unWhichDevice, *submit, size);
 }
 
 void* const kPoseDetours[kMaxPoseHooks] = {

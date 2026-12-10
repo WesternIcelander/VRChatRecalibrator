@@ -9,6 +9,7 @@
 #include "log.h"
 #include "pose_math_driver.h"
 #include "pose_state.h"
+#include "replay.h"
 #include "version.h"
 
 namespace vrcr {
@@ -53,6 +54,9 @@ void Controller::Init(const std::filesystem::path& dataDir)
     };
     cb.on_record_window_start = [this](double) { StartRecordingWindow(); };
     cb.on_record_window_end = [this](std::string* error) { return FinishRecording(error); };
+    cb.can_activate = [this](std::string* error) { return CanActivate(error); };
+    cb.on_enter_active = [this](double) { EnterActive(); };
+    cb.on_leave_active = [this](TransitionCause cause) { LeaveActive(cause); };
     cb.on_record_aborted = [this] {
         recorder_.Abort();
         VRCR_LOG("recording: aborted, samples dropped");
@@ -102,6 +106,19 @@ void Controller::RunFrame()
     }
     if (recorder_.Collecting()) {
         CollectRecordingSamples();
+    }
+    if (sm_->State() == DriverState::Active && replay::IsActive()) {
+        replay::UpdateHeldAnchor();
+        // A snapshot device that appears (or gets a new index) during ACTIVE
+        // is picked up; checked twice a second.
+        const double now = Now();
+        if (now - lastMappingCheck_ >= 0.5) {
+            lastMappingCheck_ = now;
+            if (MappedSnapshotIndices() != activeIndices_) {
+                PublishReplay(true);
+                VRCR_LOG("replay: device mapping changed, %zu devices replayed", activeIndices_.size());
+            }
+        }
     }
     sm_->Tick(Now());
     sm_->SetHasSnapshot(hasSnapshot_);
@@ -352,6 +369,111 @@ bool Controller::FinishRecording(std::string* error)
              PathText(snapshotPath_).c_str(), snapshot_.devices.size(), list.c_str(), snapshot_.headset_height,
              result.hmd_samples);
     return true;
+}
+
+
+// --- Replay -----------------------------------------------------------------
+
+bool Controller::CanActivate(std::string* error) const
+{
+    if (!hooks::PoseHookActive()) {
+        if (error) *error = "pose hook not active";
+        return false;
+    }
+    if (!floorKnown_) {
+        if (error) *error = "no floor transform (send floor first)";
+        return false;
+    }
+    if (FindAnchorHmdIndex() == vr::k_unTrackedDeviceIndexInvalid) {
+        if (error) *error = "no headset";
+        return false;
+    }
+    return true;
+}
+
+uint32_t Controller::FindAnchorHmdIndex() const
+{
+    for (const SnapshotDevice& sd : snapshot_.devices) {
+        if (sd.device_class != vr::TrackedDeviceClass_HMD) {
+            continue;
+        }
+        const uint32_t i = device_map::FindIndexBySerial(sd.serial);
+        if (i < pose_state::kMaxDevices && pose_state::UpdateCount(i) > 0) {
+            return i;
+        }
+    }
+    for (const auto& d : device_map::Devices()) {
+        if (d.deviceClass == vr::TrackedDeviceClass_HMD && pose_state::UpdateCount(d.index) > 0) {
+            return d.index;
+        }
+    }
+    return vr::k_unTrackedDeviceIndexInvalid;
+}
+
+std::vector<uint32_t> Controller::MappedSnapshotIndices() const
+{
+    std::vector<uint32_t> out;
+    for (const SnapshotDevice& sd : snapshot_.devices) {
+        out.push_back(device_map::FindIndexBySerial(sd.serial)); // invalid index if unknown
+    }
+    return out;
+}
+
+void Controller::PublishReplay(bool keepHeldAnchor)
+{
+    replay::Plan plan;
+    plan.hmd_index = activeHmdIndex_;
+    plan.heading = activeHeading_;
+    plan.raw_to_standing = rawToStanding_;
+    plan.initial_anchor = activeAnchor_;
+    activeIndices_ = MappedSnapshotIndices();
+    for (std::size_t k = 0; k < snapshot_.devices.size(); ++k) {
+        if (activeIndices_[k] < pose_state::kMaxDevices) {
+            plan.devices.push_back({activeIndices_[k], snapshot_.devices[k].pose});
+        }
+    }
+    replay::Publish(plan, keepHeldAnchor);
+}
+
+void Controller::EnterActive()
+{
+    activeHmdIndex_ = FindAnchorHmdIndex();
+    pose_state::Sample hmd;
+    if (activeHmdIndex_ == vr::k_unTrackedDeviceIndexInvalid || !pose_state::Latest(activeHmdIndex_, hmd)) {
+        VRCR_LOG("replay: no headset pose, nothing is replayed");
+        return;
+    }
+    const Pose hmdWorld = WorldPoseFromDriverPose(hmd.pose);
+    const replay::Heading heading = replay::ActivationHeading(config_, hmdWorld.rotation, rawToStanding_);
+    activeHeading_ = heading.yaw;
+    activeAnchor_ = hmdWorld.position;
+    lastMappingCheck_ = Now();
+    PublishReplay(false);
+
+    std::string replayed, missing;
+    for (std::size_t k = 0; k < snapshot_.devices.size(); ++k) {
+        const std::string& serial = snapshot_.devices[k].serial;
+        if (activeIndices_[k] < pose_state::kMaxDevices) {
+            replayed += (replayed.empty() ? "" : ", ") + serial + "[" + std::to_string(activeIndices_[k]) + "]";
+        } else {
+            missing += (missing.empty() ? "" : ", ") + serial;
+        }
+    }
+    VRCR_LOG("replay: active, heading %.1f deg (%s), anchor headset [%u] at (%.3f, %.3f, %.3f)%s; replayed: %s; "
+             "not connected: %s",
+             RadToDeg(heading.yaw), HeadingSourceName(heading.source), activeHmdIndex_, activeAnchor_.x,
+             activeAnchor_.y, activeAnchor_.z, hmd.pose.poseIsValid ? "" : " (headset not tracked)",
+             replayed.empty() ? "none" : replayed.c_str(), missing.empty() ? "none" : missing.c_str());
+}
+
+void Controller::LeaveActive(TransitionCause cause)
+{
+    const bool wasReplaying = replay::IsActive();
+    replay::Unpublish();
+    activeIndices_.clear();
+    if (wasReplaying) {
+        VRCR_LOG("replay: stopped (%s)", TransitionCauseName(cause));
+    }
 }
 
 } // namespace vrcr

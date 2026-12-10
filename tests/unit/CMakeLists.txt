@@ -12,6 +12,7 @@ add_executable(unit_tests
     test_state_machine.cpp
     test_ipc_server.cpp
     test_recorder.cpp
+    test_replay.cpp
     temp_dir.h)
 target_link_libraries(unit_tests PRIVATE
     vrcr_common vrcr_driver_core vrcr_ipc_client vrcr_options doctest)
