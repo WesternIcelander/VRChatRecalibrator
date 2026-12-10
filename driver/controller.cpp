@@ -57,6 +57,13 @@ void Controller::Init(const std::filesystem::path& dataDir)
     cb.on_record_window_end = [this](std::string* error) { return FinishRecording(error); };
     cb.can_activate = [this](std::string* error) { return CanActivate(error); };
     cb.on_enter_active = [this](double) { EnterActive(); };
+    cb.triggers_available = [](std::string* why) {
+        const trigger_watch::Status& ts = trigger_watch::Current();
+        if (!ts.available && why) {
+            *why = ts.reason;
+        }
+        return ts.available;
+    };
     cb.on_leave_active = [this](TransitionCause cause) { LeaveActive(cause); };
     cb.on_record_aborted = [this] {
         recorder_.Abort();

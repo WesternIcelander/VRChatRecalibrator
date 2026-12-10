@@ -32,6 +32,8 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $SteamVrTest = Join-Path $PSScriptRoot 'steamvr-test.ps1'
 $Filter = @($Filter | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $global:VrcrConfig = $Config
+$global:VrcrKeepOtherDrivers = [bool]$KeepOtherDrivers
+$global:VrcrTestrigSettings = @{}  # tests may restart test mode with other testrig settings (Restart-TestMode)
 
 function Invoke-SteamVrTest([string[]]$ScriptArgs) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $SteamVrTest @ScriptArgs | Out-Host

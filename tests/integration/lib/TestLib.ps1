@@ -294,3 +294,43 @@ function Invoke-Record([int]$WindowMs = 300) {
     if ($before -and $after -le $before) { throw 'snapshot.json was not rewritten' }
     return [IO.File]::ReadAllText((Get-TestSnapshotPath)) | ConvertFrom-Json
 }
+
+# --- restarting test mode (load-order tests) ---------------------------------------
+
+# Testrig settings of the current test-mode session (@{} = defaults: every device created in Init).
+if ($null -eq $global:VrcrTestrigSettings) { $global:VrcrTestrigSettings = @{} }
+
+# Restarts test-mode SteamVR through scripts/steamvr-test.ps1 (stop restores everything, start
+# backs up again) with other driver_testrig settings, e.g. @{ device_creation_delay_ms = 4000 } or
+# @{ manual_device_creation = $true }. The driver's data folder is emptied by start (snapshot and
+# config are gone). Waits until the driver answers on its pipe.
+function Restart-TestMode([hashtable]$TestrigSettings = @{}) {
+    $script = Join-Path $script:RepoRoot 'scripts\steamvr-test.ps1'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $script stop | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "steamvr-test stop failed (exit $LASTEXITCODE)" }
+    $startArgs = @('start', '-Config', $global:VrcrConfig)
+    if ($global:VrcrKeepOtherDrivers) { $startArgs += '-KeepOtherDrivers' }
+    if ($TestrigSettings.Count -gt 0) {
+        # Windows PowerShell strips unescaped double quotes from native arguments.
+        $startArgs += @('-TestrigSettings', (($TestrigSettings | ConvertTo-Json -Compress) -replace '"', '\"'))
+    }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $script @startArgs | Out-Host
+    $rc = $LASTEXITCODE
+    $global:VrcrTestrigSettings = if ($rc -eq 0) { $TestrigSettings } else { @{} }
+    if ($rc -ne 0) { throw "steamvr-test start failed (exit $rc)" }
+    Wait-IpcStatus 30 | Out-Null
+}
+
+# Polls status until $Predicate (scriptblock taking the status) is true; returns the status.
+function Wait-DriverStatus([scriptblock]$Predicate, [double]$TimeoutSeconds, [string]$What) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $r = Invoke-IpcCli @('--no-vr', '--timeout', '1000', 'status')
+        if ($r.ExitCode -eq 0 -and (& $Predicate $r.Response.status)) { return $r.Response.status }
+        if ((Get-Date) -gt $deadline) {
+            $t = if ($r.Response) { $r.Response.status.triggers | ConvertTo-Json -Compress } else { $r.Text }
+            throw "timed out after $TimeoutSeconds s waiting for: $What (triggers: $t)"
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}

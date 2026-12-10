@@ -172,3 +172,47 @@ TEST_CASE("CombineHand: value preferred, click as fallback")
     CHECK(*CombineHand({Value(0.0, 0), Click(false, 0)}) == doctest::Approx(0.0));
     CHECK(*CombineHand({Value(1.7)}) == doctest::Approx(1.0)); // clamped
 }
+
+TEST_CASE("trigger availability and reasons (8.2)")
+{
+    TriggerAvailabilityInput in;
+    in.hooks_active = false;
+    in.hooks_error = "MinHook not initialized";
+    auto a = EvaluateAvailability(in);
+    CHECK_FALSE(a.available);
+    CHECK(a.reason == "input hooks not active: MinHook not initialized");
+
+    in = {};
+    in.hooks_active = true;
+    in.left_has_component = true;
+    in.right_has_component = true;
+    a = EvaluateAvailability(in);
+    CHECK(a.available);
+    CHECK(a.reason.empty());
+    in.unknown_updates = 5; // other components from early drivers don't matter
+    CHECK(EvaluateAvailability(in).available);
+
+    in = {};
+    in.hooks_active = true;
+    a = EvaluateAvailability(in);
+    CHECK_FALSE(a.available);
+    CHECK(a.reason == "left: no controller; right: no controller");
+
+    // Controllers present, components created before the hooks.
+    in.left_without = {"testrig-left"};
+    in.right_without = {"testrig-right", "HANDR"};
+    in.unknown_updates = 12;
+    a = EvaluateAvailability(in);
+    CHECK_FALSE(a.available);
+    CHECK(a.reason ==
+          "left: trigger of testrig-left created before vrchatrecal loaded (driver load order); right: trigger of "
+          "testrig-right, HANDR created before vrchatrecal loaded (driver load order) (input updates seen from "
+          "components created before the hooks)");
+
+    in = {};
+    in.hooks_active = true;
+    in.left_has_component = true;
+    in.right_without = {"r"};
+    a = EvaluateAvailability(in);
+    CHECK(a.reason == "right: no trigger component seen for r");
+}

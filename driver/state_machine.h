@@ -82,6 +82,11 @@ struct StateMachineCallbacks {
     // ACTIVE entered: latch replay anchor heading (7.1), reset trigger
     // detection so triggers must be released first (8.3).
     std::function<void(double now)> on_enter_active;
+    // Triggers mode only: asked when ACTIVE is entered. If it returns false
+    // (trigger detection unavailable, e.g. controllers created before our
+    // input hooks, 8.2), this ACTIVE period ends by the timer instead, as in
+    // timer mode; the transition detail says so. Optional (default: available).
+    std::function<bool(std::string* why)> triggers_available;
     // ACTIVE left (any reason): re-submit real poses (7.2).
     std::function<void(TransitionCause cause)> on_leave_active;
 

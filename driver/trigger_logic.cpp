@@ -31,4 +31,46 @@ std::optional<double> CombineHand(const std::vector<TriggerComponentReading>& co
     return std::nullopt;
 }
 
+namespace {
+
+std::string HandProblem(const char* hand, const std::vector<std::string>& without, bool earlyComponents)
+{
+    if (without.empty()) {
+        return std::string(hand) + ": no controller";
+    }
+    std::string list;
+    for (const auto& s : without) {
+        list += (list.empty() ? "" : ", ") + s;
+    }
+    if (!earlyComponents) {
+        return std::string(hand) + ": no trigger component seen for " + list;
+    }
+    return std::string(hand) + ": trigger of " + list + " created before vrchatrecal loaded (driver load order)";
+}
+
+} // namespace
+
+TriggerAvailability EvaluateAvailability(const TriggerAvailabilityInput& in)
+{
+    TriggerAvailability out;
+    if (!in.hooks_active) {
+        out.reason = "input hooks not active" + (in.hooks_error.empty() ? std::string() : ": " + in.hooks_error);
+        return out;
+    }
+    out.available = in.left_has_component && in.right_has_component;
+    if (out.available) {
+        return out;
+    }
+    if (!in.left_has_component) {
+        out.reason = HandProblem("left", in.left_without, in.unknown_updates > 0);
+    }
+    if (!in.right_has_component) {
+        out.reason += (out.reason.empty() ? "" : "; ") + HandProblem("right", in.right_without, in.unknown_updates > 0);
+    }
+    if (in.unknown_updates > 0) {
+        out.reason += " (input updates seen from components created before the hooks)";
+    }
+    return out;
+}
+
 } // namespace vrcr

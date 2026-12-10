@@ -4,6 +4,8 @@
 //   (8.1): the highest /input/trigger/value; /input/trigger/click (1/0) as
 //   fallback when the hand has no value component (or its value component
 //   never sent an update while the click did).
+// - EvaluateAvailability: whether trigger detection works for both hands, and
+//   why not (8.2).
 #pragma once
 
 #include <cstdint>
@@ -24,5 +26,32 @@ struct TriggerComponentReading {
 
 // Trigger level of one hand (0..1), or nullopt if it has no trigger component.
 std::optional<double> CombineHand(const std::vector<TriggerComponentReading>& components);
+
+struct TriggerAvailabilityInput {
+    bool hooks_active = false;  // IVRDriverInput hooked
+    std::string hooks_error;    // why not
+    bool left_has_component = false;
+    bool right_has_component = false;
+    // Serials of hand controllers (role hint left / right) that are present
+    // but have no trigger component we saw created.
+    std::vector<std::string> left_without;
+    std::vector<std::string> right_without;
+    uint64_t unknown_updates = 0; // updates for components created before our hooks
+};
+
+struct TriggerAvailability {
+    bool available = false;
+    std::string reason; // empty when available
+};
+
+// Available = both hands have a trigger component. Reason examples:
+//   "input hooks not active: <error>"
+//   "left: trigger of testrig-left created before vrchatrecal loaded (driver load order); right: no controller"
+// A hand controller without a trigger component is blamed on the load order
+// only if updates from components created before the hooks were seen;
+// otherwise "left: no trigger component seen for X".
+// plus " (input updates seen from components created before the hooks)" when
+// such updates were seen.
+TriggerAvailability EvaluateAvailability(const TriggerAvailabilityInput& in);
 
 } // namespace vrcr

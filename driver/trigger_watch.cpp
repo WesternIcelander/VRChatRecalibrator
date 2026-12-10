@@ -119,6 +119,9 @@ constexpr int64_t kResolveIntervalNs = 250000000LL;
 Status g_status;
 std::array<uint32_t, trigger_state::kMaxTriggerComponents> g_indexOfSlot;
 int64_t g_lastResolveNs = 0;
+bool g_loggedUnknown = false;
+bool g_loggedOverflow = false;
+bool g_loggedOnce = false;
 
 const char* KindPath(trigger_state::Kind k)
 {
@@ -129,6 +132,9 @@ void ResetMapping()
 {
     g_indexOfSlot.fill(vr::k_unTrackedDeviceIndexInvalid);
     g_lastResolveNs = 0;
+    g_loggedUnknown = false;
+    g_loggedOverflow = false;
+    g_loggedOnce = false;
 }
 
 // Maps unresolved components to device indexes by property container.
@@ -282,57 +288,89 @@ bool Install() noexcept
 
 void RunFrame()
 {
-    if (!g_status.hooks_active) {
-        g_status.available = false;
-        g_status.reason = "input hooks not active: " + g_status.error;
-        return;
-    }
-    const std::vector<trigger_state::Component> components = trigger_state::Components();
-    Resolve(components);
+    const std::string previousReason = g_status.reason;
+    const bool wasAvailable = g_status.available;
+    TriggerAvailabilityInput in;
+    in.hooks_active = g_status.hooks_active;
+    in.hooks_error = g_status.error;
 
-    std::vector<TriggerComponentReading> left, right;
-    std::vector<std::string> leftSerials, rightSerials;
-    auto addSerial = [](std::vector<std::string>& list, const std::string& s) {
-        for (const auto& x : list) {
-            if (x == s) {
-                return;
+    if (g_status.hooks_active) {
+        const std::vector<trigger_state::Component> components = trigger_state::Components();
+        Resolve(components);
+
+        std::vector<TriggerComponentReading> left, right;
+        std::vector<std::string> leftSerials, rightSerials;
+        bool indexHasTrigger[pose_state::kMaxDevices] = {};
+        auto addSerial = [](std::vector<std::string>& list, const std::string& s) {
+            for (const auto& x : list) {
+                if (x == s) {
+                    return;
+                }
+            }
+            list.push_back(s);
+        };
+        for (const auto& c : components) {
+            const uint32_t index = g_indexOfSlot[c.slot];
+            device_map::DeviceInfo info;
+            if (index == vr::k_unTrackedDeviceIndexInvalid || !device_map::GetDeviceInfo(index, info)) {
+                continue;
+            }
+            indexHasTrigger[index] = true;
+            TriggerComponentReading r;
+            r.kind = c.kind == trigger_state::Kind::Value ? TriggerKind::Value : TriggerKind::Click;
+            r.value = c.value;
+            r.updates = c.updates;
+            if (info.role == vr::TrackedControllerRole_LeftHand) {
+                left.push_back(r);
+                addSerial(leftSerials, info.serial);
+            } else if (info.role == vr::TrackedControllerRole_RightHand) {
+                right.push_back(r);
+                addSerial(rightSerials, info.serial);
             }
         }
-        list.push_back(s);
-    };
-    for (const auto& c : components) {
-        const uint32_t index = g_indexOfSlot[c.slot];
-        device_map::DeviceInfo info;
-        if (index == vr::k_unTrackedDeviceIndexInvalid || !device_map::GetDeviceInfo(index, info)) {
-            continue;
-        }
-        TriggerComponentReading r;
-        r.kind = c.kind == trigger_state::Kind::Value ? TriggerKind::Value : TriggerKind::Click;
-        r.value = c.value;
-        r.updates = c.updates;
-        if (info.role == vr::TrackedControllerRole_LeftHand) {
-            left.push_back(r);
-            addSerial(leftSerials, info.serial);
-        } else if (info.role == vr::TrackedControllerRole_RightHand) {
-            right.push_back(r);
-            addSerial(rightSerials, info.serial);
-        }
-    }
-    g_status.left = CombineHand(left);
-    g_status.right = CombineHand(right);
-    g_status.left_serials = std::move(leftSerials);
-    g_status.right_serials = std::move(rightSerials);
+        g_status.left = CombineHand(left);
+        g_status.right = CombineHand(right);
+        g_status.left_serials = std::move(leftSerials);
+        g_status.right_serials = std::move(rightSerials);
 
-    const bool wasAvailable = g_status.available;
-    g_status.available = g_status.left.has_value() && g_status.right.has_value();
-    if (g_status.available) {
-        g_status.reason.clear();
+        // Hand controllers that send poses but whose trigger components we
+        // never saw created: their driver created them before our hooks
+        // (loaded before vrchatrecal), or they have no trigger at all.
+        for (const auto& d : device_map::Devices()) {
+            if (d.index >= pose_state::kMaxDevices || indexHasTrigger[d.index]) {
+                continue;
+            }
+            if (d.role == vr::TrackedControllerRole_LeftHand) {
+                in.left_without.push_back(d.serial);
+            } else if (d.role == vr::TrackedControllerRole_RightHand) {
+                in.right_without.push_back(d.serial);
+            }
+        }
+        in.left_has_component = g_status.left.has_value();
+        in.right_has_component = g_status.right.has_value();
+        in.unknown_updates = trigger_state::UnknownUpdates();
+        if (in.unknown_updates > 0 && !g_loggedUnknown) {
+            g_loggedUnknown = true;
+            VRCR_LOG("trigger: input updates for components created before the hooks (a driver loaded before "
+                     "vrchatrecal created them; they can't be mapped)");
+        }
+        if (trigger_state::Overflow() && !g_loggedOverflow) {
+            g_loggedOverflow = true;
+            VRCR_LOG("trigger: component table full (%llu components created); some inputs are not tracked",
+                     static_cast<unsigned long long>(trigger_state::CreatedCount()));
+        }
     } else {
-        g_status.reason = !g_status.left && !g_status.right ? "no trigger input for either hand"
-                          : !g_status.left                  ? "no trigger input for the left hand"
-                                                            : "no trigger input for the right hand";
+        g_status.left.reset();
+        g_status.right.reset();
+        g_status.left_serials.clear();
+        g_status.right_serials.clear();
     }
-    if (g_status.available != wasAvailable) {
+
+    const TriggerAvailability a = EvaluateAvailability(in);
+    g_status.available = a.available;
+    g_status.reason = a.reason;
+    if (g_status.available != wasAvailable || g_status.reason != previousReason || !g_loggedOnce) {
+        g_loggedOnce = true;
         if (g_status.available) {
             VRCR_LOG("trigger: detection available (left: %s, right: %s)", g_status.left_serials.front().c_str(),
                      g_status.right_serials.front().c_str());

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <iterator>
 
 namespace vrcr {
@@ -195,11 +196,23 @@ void StateMachine::EnterActive(double now, TransitionCause cause)
     state_ = DriverState::Active;
     entered_at_ = now;
     active_uses_triggers_ = config_.auto_end == AutoEnd::Triggers;
+    std::string detail;
+    if (active_uses_triggers_ && cb_.triggers_available) {
+        std::string why;
+        if (!cb_.triggers_available(&why)) {
+            active_uses_triggers_ = false;
+            char secs[32];
+            std::snprintf(secs, sizeof secs, "%g", config_.timer_seconds);
+            detail = std::string("trigger detection unavailable, ending by timer after ") + secs + " s";
+            if (!why.empty())
+                detail += ": " + why;
+        }
+    }
     timer_deadline_ = now + config_.timer_seconds;
     hard_deadline_ = now + config_.hard_timeout_seconds;
     if (cb_.on_enter_active)
         cb_.on_enter_active(now);
-    Report({from, DriverState::Active, cause, {}, now});
+    Report({from, DriverState::Active, cause, std::move(detail), now});
 }
 
 void StateMachine::GoIdle(double now, TransitionCause cause, std::string detail)

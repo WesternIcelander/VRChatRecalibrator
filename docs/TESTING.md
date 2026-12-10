@@ -404,3 +404,80 @@ arguments the caller passed (handle, value, time offset, scalar type/units) exac
 the shim, and the caller gets the fake's handle and error codes (`InvalidParam` on a failing create,
 `InvalidHandle` on a bad update); status shows `left` 0.5 / `right` 1.0 (click only) and follows
 changes. Components created before the DLL's `Init` are not seen (status unavailable).
+
+### Load order and "trigger detection unavailable" (8.2)
+
+Our hooks only see input components created after vrchatrecal's `Init`. A driver that is loaded
+earlier and creates its controllers in its own `Init` (or any time before ours) has already called
+`Create*Component`; those handles can't be mapped afterwards (the API has no way to enumerate them).
+
+- Detection: an `Update*Component` call for a handle that was never seen created is counted
+  (`trigger_state::UnknownUpdates`, logged once: `trigger: input updates for components created before
+  the hooks ...`), and every hand controller (role hint left/right) that sends poses but has no mapped
+  trigger component is listed. `EvaluateAvailability` (`trigger_logic.*`, unit-tested) builds the
+  status: `available` only when both hands have a trigger component; otherwise `reason` per hand, e.g.
+  `left: trigger of testrig-left created before vrchatrecal loaded (driver load order); right: ...
+  (input updates seen from components created before the hooks)`, `left: no controller`, or (no
+  unknown updates seen, so not provably the load order) `left: no trigger component seen for X`.
+  `input hooks not active: <error>` when the hooks couldn't be installed. Changes are logged
+  (`trigger: detection available (left: ..., right: ...)` / `trigger: detection unavailable: ...`).
+- Decision: **automatic fallback to the timer.** When ACTIVE is entered with `auto_end = triggers`
+  and detection is unavailable at that moment, that ACTIVE period ends by `timer_seconds` like timer
+  mode (state machine callback `triggers_available`, unit-tested); the transition says so:
+  `ARMED -> ACTIVE (dashboard closed: trigger detection unavailable, ending by timer after 10 s: <reason>)`,
+  and `remaining_seconds` counts down the timer. The config is not changed; the next activation
+  checks again. Rationale: without trigger input the user could only wait for the 30 s hard timeout
+  (or reach the overlay's Cancel button), which is worse than the configured timer. If detection is
+  lost during ACTIVE in triggers mode, the hard timeout still ends it.
+
+Offline check (harness 3, stage `triggers_early`): components created on the fake input object before
+the DLL is loaded, then updated → status unavailable with the reason naming `dev-1`/`dev-2` and the
+unknown updates; `activate` in triggers mode with `timer_seconds` 1.5 →
+`IDLE -> ACTIVE (activate: trigger detection unavailable, ending by timer after 1.5 s: ...)`, IDLE by
+`timer` after 1.5 s.
+
+Integration test `tests/integration/08_trigger_load_order.ps1` (not yet run) restarts test mode with
+`Restart-TestMode` (TestLib; `steamvr-test.ps1 stop` + `start -TestrigSettings ...`, so settings are
+backed up and restored as usual; the test data folder is emptied by each start):
+A) defaults (testrig, the forced HMD driver, is loaded before vrchatrecal and creates its controllers
+in `Init`): unavailable with the load-order reason, updates counted, arm + dashboard close in triggers
+mode ends by the 3 s timer even with both triggers pulled; B) `device_creation_delay_ms = 4000`:
+available, value and click components of both controllers mapped with the right roles, levels follow
+`set_input`; C) `manual_device_creation`: `left: no controller; right: no controller` until
+`create_devices`, then available. The session stays in mode C for the following tests;
+`run-integration.ps1` passes `-Config`/`-KeepOtherDrivers` to the restarts through
+`$global:VrcrConfig` / `$global:VrcrKeepOtherDrivers`.
+
+#### Can vrchatrecal load before the controller drivers?
+
+Findings (read-only look at the installed SteamVR and its logs, 2026-12; SteamVR 2.x):
+
+- SteamVR orders drivers by the per-driver setting `driver_<name>.loadPriority` (higher loads
+  earlier; default 0 from `resources/settings/driver_defaults.vrsettings`), ties alphabetically by
+  driver name. A driver can ship its own default in its `resources/settings/default.vrsettings`, and
+  users can override it in `steamvr.vrsettings`. Values seen: Virtual Desktop's driver ships
+  `loadPriority: 1000`, `vrlink` 110, `gamepad` -50, `ivry` -100, `kinoni` -800, `amdwvr` -900,
+  `null` -999 (SteamVR's `default.vrsettings` and the drivers' own files). Valve's patch note for the
+  setting: "Add a per-driver loadPriority (higher is earlier loading) to control the order that we
+  check drivers for available HMDs"; OpenVR v1.5.17 release notes: users can override it in
+  `steamvr.vrsettings`, equal priorities load alphabetically. Before `loadPriority`, the alphabetical
+  order was the only lever (which is why OpenVR Space Calibrator's driver folder is named
+  `01spacecalibrator`).
+- `vrserver.txt` of this machine (Quest via the `oculus` driver, Virtual Desktop and SlimeVR
+  installed): `VirtualDesktop` (1000), `vrlink` (110), `lighthouse`, `oculus` are loaded first while
+  SteamVR looks for an HMD (oculus adds the headset inside its `Init`), then the remaining
+  `alwaysActivate` drivers (`oculus_legacy`, `slimevr`, ...) - vrchatrecal (`alwaysActivate`,
+  priority 0) would load in that second group. The Touch controllers were added later
+  (`1PASH5D1P17365_Controller_Right` ~0.85 s after the drivers loaded, `_Left` minutes later when it
+  woke up), Virtual Desktop's `HANDL`/`HANDR` likewise; i.e. on this setup the controllers'
+  components are created after our `Init` and are seen. Controllers that already exist while their
+  driver's `Init` runs (e.g. a driver that creates them synchronously, or the testrig default) are
+  missed.
+- `steamvr.forcedDriver` (test mode: `testrig`) is loaded first regardless.
+- Option, not applied yet: ship `"loadPriority": 1001` (above Virtual Desktop's 1000) in
+  `package/resources/settings/default.vrsettings` (`driver_vrchatrecal` section) so vrchatrecal is
+  initialized before every HMD/controller driver. It provides no devices and has no `hmd_presence`,
+  so it should not affect HMD selection, but loading first also makes our pose hook the *innermost*
+  one relative to hooks installed later (Space Calibrator, Virtual Desktop's TrackedDeviceAdded
+  hook), which interacts with step 9.1/9.2. To verify at checkpoint 10.1 (driver order in
+  `vrserver.txt`, `trigger: detection available` in `driver.log`) before deciding.

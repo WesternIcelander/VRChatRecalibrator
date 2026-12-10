@@ -520,3 +520,51 @@ TEST_CASE("transition text")
     CHECK(t.ToString() == "ARMED -> IDLE (cancel: standby)");
     CHECK(std::string(TransitionCauseName(TransitionCause::RecordingFailed)) == "recording failed");
 }
+
+TEST_CASE("triggers mode falls back to the timer when trigger detection is unavailable (8.2)")
+{
+    Config c;
+    c.auto_end = AutoEnd::Triggers;
+    c.timer_seconds = 12;
+    bool available = false;
+    int asked = 0;
+    StateMachineCallbacks cb;
+    cb.triggers_available = [&](std::string* why) {
+        ++asked;
+        if (!available)
+            *why = "left: no controller";
+        return available;
+    };
+    StateMachine sm(std::move(cb), c);
+    sm.SetHasSnapshot(true);
+    double now = 100;
+
+    REQUIRE(sm.Activate(now).ok);
+    CHECK(asked == 1);
+    CHECK_FALSE(sm.UsesTriggers());
+    CHECK(sm.LastMessage() ==
+          "IDLE -> ACTIVE (activate: trigger detection unavailable, ending by timer after 12 s: left: no controller)");
+    CHECK(sm.RemainingSeconds(now) == doctest::Approx(12));
+    CHECK_FALSE(sm.TriggersConfirmed(now));
+    sm.Tick(now + 11.9);
+    CHECK(sm.State() == DriverState::Active);
+    sm.Tick(now + 12.0);
+    CHECK(sm.State() == DriverState::Idle);
+    CHECK(sm.LastMessage() == "ACTIVE -> IDLE (timer)");
+
+    // Available at the next activation: triggers mode again.
+    available = true;
+    now = 200;
+    REQUIRE(sm.Activate(now).ok);
+    CHECK(sm.UsesTriggers());
+    CHECK(sm.LastMessage() == "IDLE -> ACTIVE (activate)");
+    CHECK(sm.RemainingSeconds(now) == doctest::Approx(30));
+    CHECK(sm.TriggersConfirmed(now + 1));
+
+    // Timer mode never asks.
+    c.auto_end = AutoEnd::Timer;
+    sm.SetConfig(c);
+    REQUIRE(sm.Activate(300).ok);
+    CHECK(asked == 2);
+    CHECK(sm.LastMessage() == "IDLE -> ACTIVE (activate)");
+}
