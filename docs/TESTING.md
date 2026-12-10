@@ -999,3 +999,39 @@ installed with `vrpathreg adddriver` from `%LOCALAPPDATA%\VRChatRecalibrator\dev
   works, but a firm, not full, pull on Quest controllers hovers around 0.8. Lowering
   `trigger_threshold` to about 0.7 would be more forgiving. The user chose 0.5 as the new default.
 - Nothing failed; the plan needs no changes.
+
+## Final session: real use (14.1–14.6, 2026-12-10)
+
+Same hardware as Checkpoint A. The Release package (`vrchatrecal-0.1.0.zip`) was installed as
+`docs/INSTALL.md` describes, in `C:\VRTools\vrchatrecal`, registered with `vrpathreg`. The dev
+install was unregistered first. SteamVR was closed and restarted by the user.
+
+- **14.1:** the driver loaded, both hooks were active, config and snapshot were loaded from
+  `%APPDATA%\VRChatRecalibrator`, the overlay was started from the install folder, trigger
+  detection was available, and all 13 devices were seen. Idle overhead was 119 ns mean per pose
+  call at about 3350 calls/s.
+- **14.2:** the user recorded with **Record T-pose** using the laser pointer: the overwrite
+  confirm, a 5 s countdown that the user set with the **+** button, 11 devices, head 1.76 m. The
+  geometry matched the 10.3 recording within a few cm.
+- **14.3:** VRChat stays in calibration mode while the SteamVR dashboard is opened and closed.
+- **14.4:** from bed, sitting up (headset about 0.96 m above the floor, so the heading came from
+  forward), with elbow trackers. The full flow ran four times, plus one Cancel while ARMED. Every
+  run went ARMED → ACTIVE on dashboard close, replayed 11 devices, and ended by triggers. The
+  avatar afterwards looked right to the user. The first run took 15 s to end, because the user
+  presses and releases both triggers at once: three presses shorter than the 300 ms confirm delay
+  were dropped. **Fixed after the session:** both pulled together now latches the confirm, and
+  fake mode ends after the delay even if the triggers were let go (commit 97ac37d). The default
+  `trigger_threshold` was lowered to 0.5 before this session.
+- **14.5:** from bed without elbow trackers, in timer mode. SlimeVR reports switched-off elbow
+  trackers as `disconnected,invalid` at 0 Hz, so they passed through and only the other 9
+  devices were faked. The timer ended ACTIVE after 10 s. The replay log line wrongly listed the
+  disconnected elbows as "replayed"; fixed in 8fd4c92 (log text only, behaviour was right).
+- **14.6:** the user compared with a normal standing calibration and saw no difference.
+- Lying flat on the back (the heading rule that uses the headset's up vector) was not tried in
+  real use; it is covered by the testrig `lying_back` / `lying_side` integration tests.
+
+Follow-ups:
+- Install a build containing 97ac37d (quick press) and 8fd4c92 (log) and try the quick press
+  once in VR.
+- Run the integration suite (especially `09_triggers`, which was changed for the quick press)
+  when SteamVR is free.
