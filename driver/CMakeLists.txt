@@ -2,6 +2,8 @@
 # Drivers use only openvr_driver.h; they must not link openvr_api.
 add_library(driver_vrchatrecal SHARED
     driver_main.cpp
+    hooks.h
+    hooks.cpp
     log.h
     log.cpp)
 target_include_directories(driver_vrchatrecal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

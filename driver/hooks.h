@@ -1,0 +1,118 @@
+// MinHook-based hooks on SteamVR's driver host interfaces.
+//
+// How it works (same idea as OpenVR Space Calibrator's InterfaceHookInjector):
+// vrserver gives every driver its own IVRDriverContext, and
+// GetGenericInterface("IVRServerDriverHost_00x") returns a host object that
+// belongs to vrserver. The host objects handed to the different drivers are
+// instances of the same vrserver class, so they share one vtable and one
+// function body per method. We read the address of TrackedDevicePoseUpdated
+// from the vtable of *our* host object and patch that function's code with
+// MinHook (not the vtable slot). Every driver's pose submissions then run
+// through our detour, whichever host object they call it on.
+//
+// Failure policy: every failure is logged and leaves the feature disabled;
+// vrserver must never crash because of us.
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace vrcr::hooks {
+
+// ---------------------------------------------------------------------------
+// Generic helpers (also used for the IVRDriverInput hooks of step 8.1).
+
+namespace detail {
+constexpr int kProbeSlots = 128;
+// A fake vtable whose slot i records i in ProbeResult() when called.
+const void* const* ProbeVtable() noexcept;
+int& ProbeResult() noexcept;
+} // namespace detail
+
+// Index of the virtual function that `call(Iface*)` invokes, determined by
+// calling it on a fake object whose vtable slots record their index. So the
+// result follows the declaration order of the header exactly. -1 if the call
+// didn't reach a virtual function. x64 only: the probe slots ignore their
+// arguments and return nothing (fine with the x64 calling convention as long
+// as the call's result isn't used and no struct is returned by value).
+template <class Iface, class Call>
+int VtableIndex(Call&& call)
+{
+    static_assert(sizeof(void*) == 8, "x64 only");
+    struct FakeObject {
+        const void* const* vptr;
+    } fake{detail::ProbeVtable()};
+    detail::ProbeResult() = -1;
+    Iface* volatile object = reinterpret_cast<Iface*>(&fake);
+    call(object);
+    return detail::ProbeResult();
+}
+
+// Address stored in slot `index` of the vtable of interface object `object`.
+void* VtableEntry(void* object, int index) noexcept;
+
+// Creates and enables a MinHook hook on `target`. `*original` receives the
+// trampoline to call the original function. Requires Install() to have
+// initialized MinHook. Logs and returns false on failure (hook not created).
+bool HookFunction(void* target, void* detour, void** original, const char* name);
+
+// True if HookFunction() already hooked `target` (e.g. two interface versions
+// sharing one implementation).
+bool IsHooked(void* target);
+
+// ---------------------------------------------------------------------------
+// Detour bookkeeping. Every detour body starts with a DetourGuard:
+//
+//   DetourGuard guard;
+//   if (guard.Active()) { try { ...our logic... } catch (...) {} }
+//   return original(...);
+//
+// It counts calls in flight (Uninstall waits for them before unloading) and
+// is Active() only while hooks are enabled and the detour isn't re-entered on
+// the same thread (e.g. a _005 host forwarding into the hooked _006 function).
+
+extern std::atomic<bool> g_enabled;
+extern std::atomic<int> g_inFlight;
+
+class DetourGuard {
+public:
+    DetourGuard() noexcept;
+    ~DetourGuard();
+    DetourGuard(const DetourGuard&) = delete;
+    DetourGuard& operator=(const DetourGuard&) = delete;
+    bool Active() const noexcept { return m_active; }
+
+private:
+    bool m_active;
+};
+
+// ---------------------------------------------------------------------------
+// The pose hook.
+
+struct Status {
+    bool minhookInitialized = false;
+    bool poseHookActive = false;           // TrackedDevicePoseUpdated hooked and enabled
+    int poseVtableIndex = -1;              // index of TrackedDevicePoseUpdated in IVRServerDriverHost
+    std::vector<std::string> poseHookVersions; // host versions whose function is hooked
+    std::string error;                     // last failure, empty if none
+};
+
+// Initializes MinHook and hooks IVRServerDriverHost::TrackedDevicePoseUpdated
+// for every host version vrserver provides (current header version first,
+// then older ones). Call from Init after VR_INIT_SERVER_DRIVER_CONTEXT.
+// Returns true if the pose hook is active. Never throws.
+bool Install() noexcept;
+
+// Disables and removes all hooks, waits briefly for detours still running,
+// uninitializes MinHook. Call from Cleanup. Safe to call if Install failed.
+void Uninstall() noexcept;
+
+Status GetStatus();
+bool PoseHookActive() noexcept;
+
+// Number of TrackedDevicePoseUpdated calls seen by the detour since Install.
+unsigned long long PoseCallCount() noexcept;
+
+} // namespace vrcr::hooks

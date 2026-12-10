@@ -7,6 +7,7 @@
 
 #include <cstring>
 
+#include "hooks.h"
 #include "log.h"
 #include "version.h"
 
@@ -22,12 +23,16 @@ public:
         VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
         log::Init();
         VRCR_LOG("vrchatrecal %s loaded (pid %lu)", Version(), GetCurrentProcessId());
+        if (!hooks::Install()) {
+            VRCR_LOG("pose hook unavailable: %s", hooks::GetStatus().error.c_str());
+        }
         return vr::VRInitError_None;
     }
 
     void Cleanup() override
     {
         VRCR_LOG("vrchatrecal cleanup");
+        hooks::Uninstall();
         log::Shutdown();
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }

@@ -178,3 +178,40 @@ Tests are PowerShell scripts that throw on failure; helpers are in
 `tests/integration/lib/TestLib.ps1` (`Send-TestRig`, `Invoke-VrProbe`, `Wait-ProbeMatchesPreset`,
 `Assert-Pose`, `Get-DriverLogLines`, ...). `run-integration.ps1` adds a final `post_stop_restore`
 check (settings and chaperone files byte-identical, no test driver registered).
+
+## Pose hook (driver)
+
+`driver/hooks.*` hooks `IVRServerDriverHost::TrackedDevicePoseUpdated` with MinHook at `Init`:
+
+- The vtable index is not hard-coded: `hooks::VtableIndex<Iface>(lambda)` calls the method on a
+  fake object whose vtable slots record their index, so it follows the declaration order of the
+  `openvr_driver.h` in use (`TrackedDevicePoseUpdated` = 1). Logged at `Init`.
+- Versions tried, newest first: `IVRServerDriverHost_006` (header version), `IVRServerDriverHost_005`.
+  Every `GetGenericInterface` call and its result is logged. If two versions share one function
+  it is hooked once; distinct functions get their own detour/trampoline.
+- Why this sees every driver's poses: vrserver gives each driver its own `IVRDriverContext`, and the
+  host objects it hands out are instances of the same vrserver class, i.e. one vtable and one
+  function body per method. We take the function address from the vtable of *our* host object
+  and patch the function's code (MinHook), not our object's vtable slot, so calls made by other
+  drivers on their own host objects run through the detour too. Same approach as OpenVR Space
+  Calibrator's `InterfaceHookInjector` (which hooks `_005`/`_006` at vtable index 1).
+  Confirmed in test mode when `driver.log` shows testrig's devices with pose rates (test
+  `03_passthrough`).
+- The log line `hook target ... first bytes ...` notes when the function already starts with a
+  jump (another hook such as Space Calibrator's, or an incremental-link thunk in debug builds
+  of a test harness) — input for step 9.1.
+- Detours start with `hooks::DetourGuard`: counts calls in flight (`Uninstall` waits up to 0.5 s
+  for them before MinHook is uninitialized and the DLL unloads) and is inactive while hooks are
+  disabled or when re-entered on the same thread (a `_005` host forwarding into the hooked
+  `_006` function), so a pose is processed once. The original is always called with the
+  unchanged arguments.
+- Any failure (MinHook, no host interface) is logged as `pose hook NOT active: <reason>` and the
+  driver keeps running without the feature (`hooks::GetStatus().error`).
+
+Offline check without SteamVR: a scratch harness that compiles `driver/hooks.cpp`,
+`pose_state.cpp`, `log.cpp` with fake `IVRDriverContext` / `IVRServerDriverHost` (two objects of
+one class plus a `_005` shim class) / `IVRProperties` / `IVRDriverLog`, or loads
+`driver_vrchatrecal.dll` through `HmdDriverFactory` with the same fakes, then submits poses and
+compares what the fake host's original function receives byte for byte. (Note that
+`VR_INIT_SERVER_DRIVER_CONTEXT` needs non-null `IVRSettings`, `IVRDriverManager` and
+`IVRResources` too.)
