@@ -759,3 +759,27 @@ later write back stale bytes). Instead:
 - **If the order is still wrong** (a user override of `loadPriority`, or another tool that hooks before
   us), status/overlay show the warning from 9.1; the fake T-pose would then be distorted for every device
   SC calibrates (test 13 A shows the trackers replayed with testhook's offset on top).
+
+## Hook failure handling (9.3)
+
+- Every detour body (pose and the four input detours) runs inside `try { } catch (...)` and falls through
+  to the original with the caller's arguments. (`catch (...)` with `/EHsc` catches C++ exceptions, not
+  access violations; the detours don't dereference anything the caller didn't pass for this call, and the
+  forwarding-thunk rule of 9.1 keeps calls of other interfaces out of them.)
+- No allocation in the detours: idle path = `DetourGuard` (an atomic counter and a `thread_local int`),
+  `pose_state::Store` (sequence lock in a static slot), `replay::Substitute` (one atomic load, returns at
+  once without a replay table); input detours: lock-free fixed hash table.
+- Failures leave vrserver running: status `hooks.pose_hook = false` with `hooks.error`, triggers
+  `input hooks not active: ...`; `record`/`arm`/`activate` are refused with "pose hook not active"; the
+  overlay shows "Pose hook unavailable". `hooks.error` now keeps the first pose-hook failure (input hook
+  failures no longer overwrite it).
+- Fault injection for tests, string setting `driver_vrchatrecal.debug_hook_failure` (read at Init, logged
+  `hooks: debug_hook_failure = <mode>: hook installation will fail on purpose`; harmless in release
+  builds, nobody sets it): `interface_version` (only `IVRServerDriverHost_999` / `IVRDriverInput_999`
+  are looked up), `create_hook` (every `MH_CreateHook` reported as `MH_ERROR_NOT_EXECUTABLE`),
+  `minhook_init` (`MH_Initialize` fails). `steamvr-test.ps1 start -DriverSettings
+  '{"debug_hook_failure":"create_hook"}'`, TestLib `Restart-TestMode -DriverSettings @{...}`.
+
+Integration test `tests/integration/14_hook_failures.ps1` (both modes, one test-mode restart each):
+status as above, driver.log `pose hook NOT active` / `input hooks NOT active`, vrserver running and
+testrig poses reaching vrprobe unchanged, `record` and `activate` refused.

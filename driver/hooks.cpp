@@ -84,6 +84,7 @@ ULONGLONG g_lastChainCheck = 0;
 // Set when Uninstall had to leave hooks in place (another hook chained over
 // ours): MinHook stays initialized and the DLL is pinned.
 bool g_leftInstalled = false;
+DebugFailure g_debugFailure = DebugFailure::None; // fault injection for tests (9.3)
 
 bool Readable(const void* p, size_t n) noexcept
 {
@@ -251,16 +252,23 @@ bool HookFunctionLocked(void* target, void* detour, void** original, const char*
                  "ours (it sees our output)",
                  name, before.c_str(), before.c_str());
     }
-    MH_STATUS st = MH_CreateHook(target, detour, original);
+    MH_STATUS st = g_debugFailure == DebugFailure::CreateHook ? MH_ERROR_NOT_EXECUTABLE : MH_CreateHook(target, detour, original);
+    if (g_debugFailure == DebugFailure::CreateHook) {
+        VRCR_LOG("hook %s: MH_CreateHook failure forced by debug_hook_failure", name);
+    }
     if (st != MH_OK) {
         VRCR_LOG("hook %s: MH_CreateHook failed: %s", name, MH_StatusToString(st));
-        g_status.error = std::string("MH_CreateHook ") + name + ": " + MH_StatusToString(st);
+        if (pose && g_status.error.empty()) {
+            g_status.error = std::string("MH_CreateHook ") + name + ": " + MH_StatusToString(st);
+        }
         return false;
     }
     st = MH_EnableHook(target);
     if (st != MH_OK) {
         VRCR_LOG("hook %s: MH_EnableHook failed: %s", name, MH_StatusToString(st));
-        g_status.error = std::string("MH_EnableHook ") + name + ": " + MH_StatusToString(st);
+        if (pose && g_status.error.empty()) {
+            g_status.error = std::string("MH_EnableHook ") + name + ": " + MH_StatusToString(st);
+        }
         MH_RemoveHook(target);
         return false;
     }
@@ -505,7 +513,7 @@ const char* const kHostVersions[] = {"IVRServerDriverHost_006", "IVRServerDriver
 
 void InstallLocked()
 {
-    MH_STATUS st = MH_Initialize();
+    MH_STATUS st = g_debugFailure == DebugFailure::MinHookInit ? MH_ERROR_MEMORY_ALLOC : MH_Initialize();
     if (st != MH_OK) {
         VRCR_LOG("hooks: MH_Initialize failed: %s", MH_StatusToString(st));
         g_status.error = std::string("MH_Initialize: ") + MH_StatusToString(st);
@@ -531,6 +539,10 @@ void InstallLocked()
         if (std::strcmp(v, vr::IVRServerDriverHost_Version) != 0) {
             versions.push_back(v);
         }
+    }
+    if (g_debugFailure == DebugFailure::InterfaceVersion) {
+        VRCR_LOG("hooks: wrong interface version forced by debug_hook_failure");
+        versions = {"IVRServerDriverHost_999"};
     }
 
     vr::IVRDriverContext* context = vr::VRDriverContext();
@@ -704,6 +716,30 @@ void Uninstall() noexcept
     } catch (...) {
         VRCR_LOG("hooks: exception during uninstall");
     }
+}
+
+bool SetDebugFailure(const std::string& mode)
+{
+    std::lock_guard lock(g_mutex);
+    if (mode.empty()) {
+        g_debugFailure = DebugFailure::None;
+    } else if (mode == "interface_version") {
+        g_debugFailure = DebugFailure::InterfaceVersion;
+    } else if (mode == "create_hook") {
+        g_debugFailure = DebugFailure::CreateHook;
+    } else if (mode == "minhook_init") {
+        g_debugFailure = DebugFailure::MinHookInit;
+    } else {
+        VRCR_LOG("hooks: unknown debug_hook_failure '%s' ignored", mode.c_str());
+        return false;
+    }
+    VRCR_LOG("hooks: debug_hook_failure = %s: hook installation will fail on purpose", mode.c_str());
+    return true;
+}
+
+DebugFailure GetDebugFailure() noexcept
+{
+    return g_debugFailure;
 }
 
 Status GetStatus()

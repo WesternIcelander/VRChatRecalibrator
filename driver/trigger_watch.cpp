@@ -41,7 +41,10 @@ vr::EVRInputError DetourCreateBoolean(vr::IVRDriverInput* self, vr::PropertyCont
     hooks::DetourGuard guard;
     const vr::EVRInputError result = g_createBoolean[N](self, container, name, handle);
     if (guard.Active() && result == vr::VRInputError_None && handle) {
-        trigger_state::OnCreate(container, name, *handle);
+        try {
+            trigger_state::OnCreate(container, name, *handle);
+        } catch (...) {
+        }
     }
     return result;
 }
@@ -52,7 +55,10 @@ vr::EVRInputError DetourUpdateBoolean(vr::IVRDriverInput* self, vr::VRInputCompo
 {
     hooks::DetourGuard guard;
     if (guard.Active()) {
-        trigger_state::OnUpdateBoolean(handle, value);
+        try {
+            trigger_state::OnUpdateBoolean(handle, value);
+        } catch (...) {
+        }
     }
     return g_updateBoolean[N](self, handle, value, timeOffset);
 }
@@ -65,7 +71,10 @@ vr::EVRInputError DetourCreateScalar(vr::IVRDriverInput* self, vr::PropertyConta
     hooks::DetourGuard guard;
     const vr::EVRInputError result = g_createScalar[N](self, container, name, handle, type, units);
     if (guard.Active() && result == vr::VRInputError_None && handle) {
-        trigger_state::OnCreate(container, name, *handle);
+        try {
+            trigger_state::OnCreate(container, name, *handle);
+        } catch (...) {
+        }
     }
     return result;
 }
@@ -76,7 +85,10 @@ vr::EVRInputError DetourUpdateScalar(vr::IVRDriverInput* self, vr::VRInputCompon
 {
     hooks::DetourGuard guard;
     if (guard.Active()) {
-        trigger_state::OnUpdateScalar(handle, value);
+        try {
+            trigger_state::OnUpdateScalar(handle, value);
+        } catch (...) {
+        }
     }
     return g_updateScalar[N](self, handle, value, timeOffset);
 }
@@ -220,6 +232,9 @@ bool Install() noexcept
             if (std::strcmp(v, vr::IVRDriverInput_Version) != 0) {
                 versions.push_back(v);
             }
+        }
+        if (hooks::GetDebugFailure() == hooks::DebugFailure::InterfaceVersion) {
+            versions = {"IVRDriverInput_999"}; // fault injection (9.3)
         }
 
         static const auto kDetours = MakeDetours(std::make_integer_sequence<int, kMaxPerMethod>{});

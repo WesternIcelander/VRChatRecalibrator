@@ -126,6 +126,15 @@ bool Install() noexcept;
 // uninitializes MinHook. Call from Cleanup. Safe to call if Install failed.
 void Uninstall() noexcept;
 
+// Test-only fault injection (9.3), from the setting
+// driver_vrchatrecal.debug_hook_failure: "interface_version" (only a bogus
+// IVRServerDriverHost / IVRDriverInput version is asked for), "create_hook"
+// (MH_CreateHook reported as failed), "minhook_init" (MH_Initialize failed).
+// Call before Install(). Returns false for an unknown mode (ignored).
+enum class DebugFailure { None, InterfaceVersion, CreateHook, MinHookInit };
+bool SetDebugFailure(const std::string& mode);
+DebugFailure GetDebugFailure() noexcept;
+
 Status GetStatus();
 bool PoseHookActive() noexcept;
 

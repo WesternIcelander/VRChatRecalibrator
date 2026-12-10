@@ -59,6 +59,19 @@ std::wstring DataDirSetting()
     return expanded;
 }
 
+// String setting of the driver_vrchatrecal section, "" if unset.
+std::string StringSetting(const char* key)
+{
+    vr::IVRSettings* settings = vr::VRSettings();
+    if (!settings) {
+        return {};
+    }
+    char buf[256] = {};
+    vr::EVRSettingsError err = vr::VRSettingsError_None;
+    settings->GetString(kSettingsSection, key, buf, sizeof buf, &err);
+    return err == vr::VRSettingsError_None ? std::string(buf) : std::string();
+}
+
 class DeviceProvider final : public vr::IServerTrackedDeviceProvider {
 public:
     vr::EVRInitError Init(vr::IVRDriverContext* pDriverContext) override
@@ -73,6 +86,10 @@ public:
         }
         pose_state::Reset();
         device_map::Reset();
+        // Test-only fault injection (9.3): driver_vrchatrecal.debug_hook_failure.
+        if (const std::string failure = StringSetting("debug_hook_failure"); !failure.empty()) {
+            hooks::SetDebugFailure(failure);
+        }
         if (!hooks::Install()) {
             VRCR_LOG("pose hook unavailable: %s", hooks::GetStatus().error.c_str());
         }
