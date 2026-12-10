@@ -1,0 +1,4 @@
+{
+  "base": "idle.json",
+  "status": {"state": "armed", "remaining_seconds": 87.4, "last_message": "IDLE -> ARMED (arm)"}
+}

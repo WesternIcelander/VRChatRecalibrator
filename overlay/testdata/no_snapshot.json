@@ -1,0 +1,15 @@
+{
+  "base": "idle.json",
+  "status": {
+    "last_message": "",
+    "snapshot": {"exists": false, "recorded_at": "", "headset_height": 0, "heading_source": "", "devices": []},
+    "devices": [
+      {"serial": "testrig-hmd", "device_class": "hmd", "role": "hmd", "model": "testrig hmd", "connected": true, "in_snapshot": false},
+      {"serial": "testrig-left", "device_class": "controller", "role": "left_hand", "model": "testrig controller", "connected": true, "in_snapshot": false},
+      {"serial": "testrig-right", "device_class": "controller", "role": "right_hand", "model": "testrig controller", "connected": true, "in_snapshot": false},
+      {"serial": "testrig-hip", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": false},
+      {"serial": "testrig-left_foot", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": false},
+      {"serial": "testrig-right_foot", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": false}
+    ]
+  }
+}

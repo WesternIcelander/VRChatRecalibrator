@@ -1,0 +1,8 @@
+{
+  "base": "idle.json",
+  "status": {"state": "active", "remaining_seconds": 7.6, "dashboard_open": false,
+             "last_message": "ARMED -> ACTIVE (dashboard closed: trigger detection unavailable, ending by timer after 10 s)",
+             "triggers": {"available": false,
+                          "reason": "left: trigger of testrig-left created before vrchatrecal loaded (driver load order); right: trigger of testrig-right created before vrchatrecal loaded (driver load order) (input updates seen from components created before the hooks)",
+                          "left": null, "right": null}}
+}

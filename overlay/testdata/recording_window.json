@@ -1,0 +1,4 @@
+{
+  "base": "idle.json",
+  "status": {"state": "recording", "remaining_seconds": 0.3, "countdown_seconds": 0, "last_message": "IDLE -> RECORDING (record)"}
+}

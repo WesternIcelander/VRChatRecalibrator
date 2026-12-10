@@ -1,0 +1,6 @@
+{
+  "base": "idle.json",
+  "status": {"state": "active", "remaining_seconds": 24.2, "dashboard_open": false,
+             "last_message": "ARMED -> ACTIVE (dashboard closed)",
+             "triggers": {"available": true, "reason": "", "left": 0.0, "right": 0.0}}
+}

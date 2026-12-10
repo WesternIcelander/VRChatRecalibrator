@@ -1,0 +1,64 @@
+{
+  "connected": true,
+  "now": "2026-12-10T22:30:00Z",
+  "tracker_roles": {
+    "testrig-hip": "TrackerRole_Waist",
+    "testrig-chest": "TrackerRole_Chest",
+    "testrig-left_foot": "TrackerRole_LeftFoot",
+    "testrig-right_foot": "TrackerRole_RightFoot",
+    "testrig-left_knee": "TrackerRole_LeftKnee",
+    "testrig-right_knee": "TrackerRole_RightKnee",
+    "testrig-left_elbow": "TrackerRole_LeftElbow",
+    "testrig-right_elbow": "TrackerRole_RightElbow"
+  },
+  "status": {
+    "protocol_version": 1,
+    "driver_version": "0.1.0",
+    "state": "idle",
+    "remaining_seconds": 0,
+    "countdown_seconds": 0,
+    "last_message": "RECORDING -> IDLE (recording done: 11 devices)",
+    "dashboard_open": true,
+    "floor_known": true,
+    "snapshot": {
+      "exists": true,
+      "load_error": "",
+      "recorded_at": "2026-12-10T20:12:31Z",
+      "headset_height": 1.70,
+      "heading_source": "forward",
+      "devices": [
+        {"serial": "testrig-hmd", "device_class": "hmd", "role": "hmd", "model": "testrig hmd", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-left", "device_class": "controller", "role": "left_hand", "model": "testrig controller", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-right", "device_class": "controller", "role": "right_hand", "model": "testrig controller", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-hip", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-chest", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-left_foot", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-right_foot", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-left_knee", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-right_knee", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+        {"serial": "testrig-left_elbow", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": false, "in_snapshot": true},
+        {"serial": "testrig-right_elbow", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": false, "in_snapshot": true}
+      ]
+    },
+    "config": {"auto_end": "triggers", "timer_seconds": 10, "hard_timeout_seconds": 30, "arm_timeout_seconds": 120,
+               "heading_mode": "auto", "fixed_heading_deg": 0, "trigger_threshold": 0.8, "trigger_confirm_delay_ms": 300,
+               "record_countdown_seconds": 3, "record_window_ms": 500},
+    "hooks": {"pose_hook": true, "interface_version": "IVRServerDriverHost_006", "error": ""},
+    "triggers": {"available": true, "reason": "", "left": 0.0, "right": 0.02},
+    "devices": [
+      {"serial": "testrig-hmd", "device_class": "hmd", "role": "hmd", "model": "testrig hmd", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-left", "device_class": "controller", "role": "left_hand", "model": "testrig controller", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-right", "device_class": "controller", "role": "right_hand", "model": "testrig controller", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-hip", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-chest", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-left_foot", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-right_foot", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-left_knee", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+      {"serial": "testrig-right_knee", "device_class": "tracker", "role": "", "model": "testrig tracker", "connected": true, "in_snapshot": true},
+      {"serial": "LHB-12345678", "device_class": "tracking_reference", "role": "", "model": "Valve SR Imp", "connected": true, "in_snapshot": false},
+      {"serial": "SlimeVR-extra", "device_class": "tracker", "role": "", "model": "SlimeVR tracker", "connected": true, "in_snapshot": false}
+    ],
+    "debug_commands": true,
+    "overlay_should_quit": false
+  }
+}

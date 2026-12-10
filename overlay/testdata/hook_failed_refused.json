@@ -1,0 +1,8 @@
+{
+  "base": "idle.json",
+  "notice": "arm refused: pose hook not active",
+  "status": {"hooks": {"pose_hook": false, "interface_version": "", "error": "no IVRServerDriverHost version found (tried IVRServerDriverHost_006, IVRServerDriverHost_005)"},
+             "floor_known": false,
+             "triggers": {"available": false, "reason": "input hooks not active: MH_CreateHook failed (MH_ERROR_NOT_EXECUTABLE)", "left": null, "right": null},
+             "last_message": "arm refused: pose hook not active"}
+}

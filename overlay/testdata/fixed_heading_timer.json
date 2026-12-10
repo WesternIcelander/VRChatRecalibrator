@@ -1,0 +1,5 @@
+{
+  "base": "idle.json",
+  "status": {"config": {"auto_end": "timer", "timer_seconds": 15, "heading_mode": "fixed", "fixed_heading_deg": -90, "record_countdown_seconds": 5},
+             "snapshot": {"load_error": "", "heading_source": "forward"}}
+}

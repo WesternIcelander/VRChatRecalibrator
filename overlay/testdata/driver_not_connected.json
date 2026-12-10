@@ -1,0 +1,6 @@
+{
+  "base": "idle.json",
+  "connected": false,
+  "link_error": "connect to \\\\.\\pipe\\VRChatRecalibrator: the pipe does not exist (driver not loaded?)",
+  "status": null
+}
