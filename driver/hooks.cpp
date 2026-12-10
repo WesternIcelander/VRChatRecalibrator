@@ -457,6 +457,9 @@ using PoseUpdatedFn = void (*)(vr::IVRServerDriverHost* self, uint32_t unWhichDe
 // One detour per distinct hooked function (each needs its own trampoline).
 constexpr int kMaxPoseHooks = 4;
 PoseUpdatedFn g_poseOriginal[kMaxPoseHooks] = {};
+// Hooked function per detour (for SubmitPoseUnprocessed); RunFrame thread.
+void* g_poseTargets[kMaxPoseHooks] = {};
+int g_poseIndex = -1;
 std::atomic<unsigned long long> g_poseCalls{0};
 
 template <int N>
@@ -515,6 +518,7 @@ void InstallLocked()
         host->TrackedDevicePoseUpdated(0, pose, sizeof pose);
     });
     g_status.poseVtableIndex = index;
+    g_poseIndex = index;
     VRCR_LOG("hooks: IVRServerDriverHost::TrackedDevicePoseUpdated is vtable index %d (header %s)", index,
              vr::IVRServerDriverHost_Version);
     if (index < 0) {
@@ -577,6 +581,7 @@ void InstallLocked()
         }
         if (HookFunctionLocked(target, kPoseDetours[hooked], reinterpret_cast<void**>(&g_poseOriginal[hooked]),
                                name.c_str(), true)) {
+            g_poseTargets[hooked] = target;
             ++hooked;
             g_status.poseHookVersions.push_back(version);
         }
@@ -604,6 +609,12 @@ bool Install() noexcept
         if (g_status.minhookInitialized) {
             return g_status.poseHookActive;
         }
+        if (g_leftInstalled) {
+            // Hooks of an earlier Init in this process are still in place.
+            g_status.error = "hooks of an earlier session are still installed (another hook was chained over them)";
+            VRCR_LOG("hooks: NOT installed: %s", g_status.error.c_str());
+            return false;
+        }
         g_poseCalls.store(0, std::memory_order_relaxed);
         InstallLocked();
         g_enabled.store(g_status.poseHookActive, std::memory_order_release);
@@ -630,31 +641,66 @@ void Uninstall() noexcept
         if (!g_status.minhookInitialized) {
             return;
         }
-        MH_STATUS st = MH_DisableHook(MH_ALL_HOOKS);
-        if (st != MH_OK && st != MH_ERROR_DISABLED) {
-            VRCR_LOG("hooks: MH_DisableHook failed: %s", MH_StatusToString(st));
+        // A hook whose function no longer starts with our jump must not be
+        // touched: MinHook would write back the bytes it saved, erasing the
+        // jump of a hook installed over ours (e.g. Space Calibrator's) and
+        // leaving that module's later restore pointing at our freed code. Such
+        // hooks stay installed as pass-through (g_enabled is false) and the
+        // DLL stays loaded for the rest of the vrserver process.
+        std::vector<const InstalledHook*> remove, keep;
+        for (const auto& h : g_hooks) {
+            const bool ours = Readable(h.target, kPrologueBytes) && std::memcmp(h.target, h.ours, kPrologueBytes) == 0;
+            (ours ? remove : keep).push_back(&h);
         }
-        // New calls now go straight to the original; wait for detours still
-        // running (they return into our code, which must stay loaded).
+        for (const InstalledHook* h : remove) {
+            const MH_STATUS st = MH_DisableHook(h->target);
+            if (st != MH_OK && st != MH_ERROR_DISABLED) {
+                VRCR_LOG("hooks: MH_DisableHook %s failed: %s", h->name.c_str(), MH_StatusToString(st));
+            }
+        }
+        // New calls now go straight to the original (or through our inactive
+        // detours); wait for detours still running (they return into our
+        // code, which must stay loaded).
         for (int i = 0; i < 500 && g_inFlight.load(std::memory_order_acquire) > 0; ++i) {
             Sleep(1);
         }
         if (const int n = g_inFlight.load(); n > 0) {
             VRCR_LOG("hooks: %d detour call(s) still running at uninstall", n);
         }
-        for (const auto& h : g_hooks) {
-            st = MH_RemoveHook(h.target);
+        for (const InstalledHook* h : remove) {
+            const MH_STATUS st = MH_RemoveHook(h->target);
             if (st != MH_OK) {
-                VRCR_LOG("hooks: MH_RemoveHook %s failed: %s", h.name.c_str(), MH_StatusToString(st));
+                VRCR_LOG("hooks: MH_RemoveHook %s failed: %s", h->name.c_str(), MH_StatusToString(st));
             }
         }
-        g_hooks.clear();
-        st = MH_Uninitialize();
-        if (st != MH_OK) {
-            VRCR_LOG("hooks: MH_Uninitialize failed: %s", MH_StatusToString(st));
+        if (keep.empty()) {
+            const MH_STATUS st = MH_Uninitialize();
+            if (st != MH_OK) {
+                VRCR_LOG("hooks: MH_Uninitialize failed: %s", MH_StatusToString(st));
+            }
+            VRCR_LOG("hooks: removed (%llu pose calls seen)", g_poseCalls.load());
+        } else {
+            std::string names;
+            for (const InstalledHook* h : keep) {
+                const JumpInfo j = AnalyzeJump(h->target);
+                names += (names.empty() ? "" : ", ") + h->name + " (" +
+                         (j.jump ? "hooked over by " + HookOwner(j) : std::string("patch replaced")) + ")";
+            }
+            HMODULE self = nullptr;
+            const BOOL pinned = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                                                   reinterpret_cast<LPCWSTR>(&Uninstall), &self);
+            g_leftInstalled = true;
+            VRCR_LOG("hooks: removed %zu, left %zu installed as pass-through because another hook was installed over "
+                     "ours: %s; DLL %s for the rest of the session (%llu pose calls seen)",
+                     remove.size(), keep.size(), names.c_str(), pinned ? "pinned" : "could NOT be pinned",
+                     g_poseCalls.load());
         }
-        VRCR_LOG("hooks: removed (%llu pose calls seen)", g_poseCalls.load());
+        g_hooks.clear();
         g_status = Status{};
+        g_status.minhookInitialized = false;
+        for (auto& t : g_poseTargets) {
+            t = nullptr;
+        }
     } catch (...) {
         VRCR_LOG("hooks: exception during uninstall");
     }
@@ -684,7 +730,23 @@ void SubmitPoseUnprocessed(vr::IVRServerDriverHost* host, uint32_t index, const 
     // Depth > 0 makes every DetourGuard on this thread inactive.
     ++t_detourDepth;
     try {
-        host->TrackedDevicePoseUpdated(index, pose, sizeof pose);
+        // Through our trampoline when the host's function is one we hooked:
+        // the pose then continues exactly where a substituted pose from our
+        // detour would, i.e. hooks installed after ours (which run before
+        // ours, e.g. Space Calibrator) don't see it and don't change it.
+        PoseUpdatedFn direct = nullptr;
+        if (void* fn = VtableEntry(host, g_poseIndex)) {
+            for (int n = 0; n < kMaxPoseHooks; ++n) {
+                if (g_poseTargets[n] == fn && g_poseOriginal[n]) {
+                    direct = g_poseOriginal[n];
+                }
+            }
+        }
+        if (direct) {
+            direct(host, index, pose, sizeof pose);
+        } else {
+            host->TrackedDevicePoseUpdated(index, pose, sizeof pose);
+        }
     } catch (...) {
     }
     --t_detourDepth;

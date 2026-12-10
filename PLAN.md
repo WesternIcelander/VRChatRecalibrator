@@ -163,7 +163,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 ### Phase 9 — Robustness and coexistence
 
 - [x] **9.1** Space Calibrator: detect whether its hook is present on `TrackedDevicePoseUpdated` (installed driver + patched function prologue) and log which detour runs outermost. Record the finding in `docs/TESTING.md`.
-- [ ] **9.2** Based on 9.1: make our hook the outermost (re-hook after SC's hook is detected) or, if not reliable, document that the snapshot must be recorded with the same SC calibration active. Write the result into `docs/INSTALL.md`.
+- [x] **9.2** Based on 9.1: make our hook the outermost (re-hook after SC's hook is detected) or, if not reliable, document that the snapshot must be recorded with the same SC calibration active. Write the result into `docs/INSTALL.md`. **Result:** the order needed is the opposite of "outermost": our hook must run *last* (installed first), so it records calibrated poses and its replayed poses reach SteamVR unchanged; re-hooking under an earlier hook is not possible safely. Done by `loadPriority` 10000 (SC ships 9999), re-submission through our trampoline, a safe Cleanup that never removes a hook chained over, and a status warning otherwise (see `docs/TESTING.md`, `docs/INSTALL.md`).
 - [ ] **9.3** Failure handling: every detour body inside `try/catch(...)` falling through to the original; no allocations in the detour when idle. Integration test: simulated hook failures (wrong version string, forced `MH_CreateHook` failure via a debug setting) leave vrserver running and status reports "hooks unavailable".
 - [ ] **9.4** Measure pass-through overhead over 10 s idle (target well under 1 µs per call) and log it.
 - [ ] **9.5** Edge-case integration tests: elbow trackers removed (others still replayed), extra device not in snapshot (passes through), HMD loses tracking during ACTIVE (last anchor held), `arm` without snapshot (refused), SteamVR standby during ACTIVE (cancels).
@@ -172,7 +172,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 
 Purpose: catch real-hardware surprises (SlimeVR update pattern, real controller trigger components, Space Calibrator) before building the overlay. Uses `ipc_cli` from the desktop; no overlay yet.
 
-- [ ] **10.1** Claude: install the current build with `vrpathreg`, check `activateMultipleDrivers`, start SteamVR in normal mode; check from the logs that all real devices (HMD, controllers, SlimeVR trackers) are seen and that trigger detection is available for the real controllers.
+- [ ] **10.1** Claude: install the current build with `vrpathreg`, check `activateMultipleDrivers`, start SteamVR in normal mode; check from the logs that all real devices (HMD, controllers, SlimeVR trackers) are seen and that trigger detection is available for the real controllers. Also check that vrchatrecal (`loadPriority` 10000, step 9.2) is loaded first in `vrserver.txt` without affecting HMD selection, and `hooks: pose hook order` in `driver.log`.
 - [ ] **10.2** 👤 Wear everything incl. elbow trackers; confirm tracking feels unchanged while idle.
 - [ ] **10.3** 👤 Stand in a T-pose; Claude runs `ipc_cli record` (countdown) and checks `snapshot.json` (all serials, sane height and arm span).
 - [ ] **10.4** 👤 Sit or lie down; Claude runs `ipc_cli activate` (debug build, timer mode 20 s); confirm in the SteamVR mirror / VRChat mirror that the T-pose appears at standing height under the head and real tracking returns.

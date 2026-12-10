@@ -545,13 +545,13 @@ Findings (read-only look at the installed SteamVR and its logs, 2026-12; SteamVR
   driver's `Init` runs (e.g. a driver that creates them synchronously, or the testrig default) are
   missed.
 - `steamvr.forcedDriver` (test mode: `testrig`) is loaded first regardless.
-- Option, not applied yet: ship `"loadPriority": 1001` (above Virtual Desktop's 1000) in
-  `package/resources/settings/default.vrsettings` (`driver_vrchatrecal` section) so vrchatrecal is
-  initialized before every HMD/controller driver. It provides no devices and has no `hmd_presence`,
-  so it should not affect HMD selection, but loading first also makes our pose hook the *innermost*
-  one relative to hooks installed later (Space Calibrator, Virtual Desktop's TrackedDeviceAdded
-  hook), which interacts with step 9.1/9.2. To verify at checkpoint 10.1 (driver order in
-  `vrserver.txt`, `trigger: detection available` in `driver.log`) before deciding.
+- Applied in 9.2: the package ships `"loadPriority": 10000` in
+  `package/resources/settings/default.vrsettings` (`driver_vrchatrecal` section), above Space Calibrator's
+  9999 and Virtual Desktop's 1000, so vrchatrecal is initialized before the HMD/controller drivers
+  (their trigger components are seen) and its pose hook is the innermost one (see "Coexistence" below).
+  It provides no devices and has no `hmd_presence`, so it should not affect HMD selection; to confirm
+  on real hardware at checkpoint 10.1 (driver order in `vrserver.txt`, headset found, `trigger:
+  detection available` in `driver.log`).
 
 ### Ending ACTIVE with the triggers (8.3)
 
@@ -729,3 +729,33 @@ Integration test `tests/integration/13_hook_order.ps1`: A) testhook loaded first
 `hooked_before` = `driver_testhook.dll`, warning, testhook's offset visible to apps; B) testhook loaded
 after vrchatrecal and hooking 6 s later → `innermost` via the RunFrame check, no warning, the `_005` and
 `IVRDriverInput_004` thunks not hooked.
+
+### Decision (9.2): load first, never unhook a chained hook
+
+Re-hooking cannot put us *under* a hook that was installed before ours: that needs the other module's
+trampoline, which isn't discoverable, and its patch must not be removed (its own `MH_RemoveHook` would
+later write back stale bytes). Instead:
+
+- **Load before Space Calibrator.** The package's `default.vrsettings` sets
+  `driver_vrchatrecal.loadPriority = 10000` (hyblocker SC: 9999; pushrax SC and most drivers: 0). Our
+  Init then hooks first, SC's lazy pose hook is installed later over ours, and ours runs last. Verified
+  with testhook at its default 9999 (test 13 C): order `innermost`, the snapshot contains the calibrated
+  tracker poses (what apps see), replayed poses reach apps without the offset, also the ones re-submitted
+  for an only-on-change driver.
+- **Re-submission bypasses hooks above ours.** `hooks::SubmitPoseUnprocessed` (7.2 re-submission and the
+  real poses after ACTIVE) now calls our trampoline for the host's function instead of the vtable, so the
+  pose continues exactly where our detour's output would: SC (installed after ours) doesn't apply its
+  offset to a replayed pose, and doesn't apply it a second time to the stored real pose (which already
+  has it).
+- **Safe Cleanup.** `hooks::Uninstall` only disables/removes a hook whose function still starts with our
+  jump. If another hook was chained over ours, removing ours would write MinHook's saved bytes over the
+  other jump, and that module's own cleanup would later restore a jump into our freed trampoline. Such a
+  hook is left installed as a pass-through (detours inactive), MinHook stays initialized and the DLL is
+  pinned (`GET_MODULE_HANDLE_EX_FLAG_PIN`) for the rest of the vrserver process:
+  `hooks: removed N, left 1 installed as pass-through because another hook was installed over ours: ...
+  (hooked over by driver_testhook.dll); DLL pinned`. With vrserver's reverse-load-order cleanup this
+  only happens when the other hook was installed over ours although its driver loaded earlier (test 13 D,
+  testhook with `lazy_hook = false`); the normal SC case cleans up SC first, which restores our jump.
+- **If the order is still wrong** (a user override of `loadPriority`, or another tool that hooks before
+  us), status/overlay show the warning from 9.1; the fake T-pose would then be distorted for every device
+  SC calibrates (test 13 A shows the trackers replayed with testhook's offset on top).

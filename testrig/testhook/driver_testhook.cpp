@@ -22,7 +22,10 @@
 // Settings (driver_testhook): pose_hook_delay_ms (0: trigger the lazy hook
 // from Init by asking for the host interface itself, like a driver loaded
 // right after it; > 0: from RunFrame after that delay, simulating a driver
-// loaded later), offset_yaw_deg, offset_x/_y/_z, log_path (own log file).
+// loaded later), lazy_hook (default true; false: no GetGenericInterface hook,
+// the pose function is hooked directly when the delay has passed, so it can
+// be hooked over vrchatrecal's even when testhook loaded first),
+// offset_yaw_deg, offset_x/_y/_z, log_path (own log file).
 #include <windows.h>
 
 #include <MinHook.h>
@@ -206,6 +209,9 @@ public:
         e = vr::VRSettingsError_None;
         const int32_t delay = vr::VRSettings()->GetInt32(kSection, "pose_hook_delay_ms", &e);
         m_delayMs = e == vr::VRSettingsError_None ? delay : 0;
+        e = vr::VRSettingsError_None;
+        const bool lazy = vr::VRSettings()->GetBool(kSection, "lazy_hook", &e);
+        m_lazy = e != vr::VRSettingsError_None || lazy;
         const double yaw = SettingFloat("offset_yaw_deg", 30.0) * 3.14159265358979323846 / 180.0;
         g_offset.qw = std::cos(yaw / 2);
         g_offset.qy = std::sin(yaw / 2);
@@ -225,6 +231,14 @@ public:
             return vr::VRInitError_None;
         }
         g_minhook = true;
+        m_startTick = GetTickCount64();
+        if (!m_lazy) {
+            Log("lazy_hook false: no GetGenericInterface hook; the pose hook is installed directly after %d ms", m_delayMs);
+            if (m_delayMs <= 0) {
+                TriggerLazyHook();
+            }
+            return vr::VRInitError_None;
+        }
         g_ggiTarget = (*reinterpret_cast<void***>(context))[0];
         if (MH_CreateHook(g_ggiTarget, reinterpret_cast<void*>(&DetourGetGenericInterface),
                           reinterpret_cast<void**>(&g_ggiOriginal)) != MH_OK ||
@@ -298,10 +312,14 @@ private:
         m_triggered = true;
         vr::EVRInitError err = vr::VRInitError_None;
         void* host = vr::VRDriverContext()->GetGenericInterface("IVRServerDriverHost_006", &err);
+        if (!m_lazy) {
+            HookPose(0, host, "IVRServerDriverHost_006");
+        }
         Log("asked for IVRServerDriverHost_006 -> %p (error %d)", host, static_cast<int>(err));
     }
 
     int32_t m_delayMs = 0;
+    bool m_lazy = true;
     bool m_triggered = false;
     ULONGLONG m_startTick = 0;
     ULONGLONG m_lastClassScan = 0;
