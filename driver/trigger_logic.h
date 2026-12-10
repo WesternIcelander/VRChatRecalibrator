@@ -7,8 +7,8 @@
 // - EvaluateAvailability: whether trigger detection works for both hands, and
 //   why not (8.2).
 // - TriggerEndDetector: the end condition in ACTIVE (8.3): both triggers
-//   released (< 0.2) since activation, then both at or above the threshold
-//   for the confirm delay.
+//   released (< 0.2) since activation, then both at or above the threshold at
+//   the same moment (a quick press is enough), then the confirm delay passes.
 #pragma once
 
 #include <cstdint>
@@ -64,16 +64,17 @@ public:
     enum class Phase {
         WaitRelease, // a trigger hasn't been released since activation
         WaitPull,    // both released; waiting for both >= threshold
-        Confirming,  // both >= threshold since PulledSince()
-        Confirmed,   // held for the confirm delay (reported once by Update)
+        Confirming,  // both were >= threshold together at PulledSince(); latched
+        Confirmed,   // confirm delay passed (reported once by Update)
     };
 
     // Start of ACTIVE: both triggers must be released first.
     void Reset();
 
     // Feeds the current levels (nullopt = that hand's trigger unavailable).
-    // Returns true once, when both triggers have been held at or above
-    // `threshold` for `confirmDelaySeconds` after both were released.
+    // Returns true once, `confirmDelaySeconds` after both triggers were at or
+    // above `threshold` at the same time (after both were released). Letting
+    // go during the delay doesn't cancel it.
     bool Update(double now, std::optional<double> left, std::optional<double> right, double threshold,
                 double confirmDelaySeconds);
 

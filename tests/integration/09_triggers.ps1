@@ -1,8 +1,8 @@
 # Ending fake mode with the controller triggers (steps 8.3, 8.4), testrig trigger input via set_input:
 # - left/right mapping: status triggers.left/right follow the matching testrig controller,
 # - triggers held while ACTIVE starts don't end it until both were released and pulled again,
-# - one trigger alone doesn't end it, letting go during the confirm delay restarts the delay,
-# - both pulled and held for trigger_confirm_delay_ms -> IDLE (triggers), real poses return,
+# - one trigger alone doesn't end it; a quick press of both (let go at once) ends it after the delay,
+# - both pulled -> IDLE (triggers) after trigger_confirm_delay_ms, real poses return,
 # - (click-only controllers: testrig reports value and click, so the click fallback is covered by
 #   the unit tests and the offline harness),
 # - timer mode ignores the triggers and ends after timer_seconds.
@@ -84,22 +84,22 @@ Assert-True (@($log | Where-Object { $_ -match 'triggers: confirmed \(left 0\.90
 Assert-True (@($log | Where-Object { $_ -match 'replay: stopped \(triggers\)' }).Count -ge 1) 'replay stopped by the triggers'
 Wait-ProbeMatchesPreset 'lying_back' 3 | Out-Null
 
-# Letting go during the confirm delay: no end; a long delay makes the window wide enough.
+# A quick press of both (let go at once) still ends it once the confirm delay has passed;
+# a long delay makes the window wide enough to see it still ACTIVE after the release.
 Set-DriverConfig @{ trigger_confirm_delay_ms = 1500 } | Out-Null
 Set-Triggers 0 0
 Enter-Active | Out-Null
 Start-Sleep -Milliseconds 300
-Set-Triggers 1 1
-Start-Sleep -Milliseconds 700
-Set-Triggers 1 0.3
-Start-Sleep -Milliseconds 1200
-Assert-True ((Get-State).state -eq 'active') 'letting go during the confirm delay does not end ACTIVE'
 $t0 = Get-Date
 Set-Triggers 1 1
+Start-Sleep -Milliseconds 150
+Set-Triggers 0 0
+Start-Sleep -Milliseconds 500
+Assert-True ((Get-State).state -eq 'active') 'still ACTIVE during the confirm delay after a quick press'
 $idle = Wait-DriverState 'idle' 5
 $elapsed = ((Get-Date) - $t0).TotalSeconds
-Assert-True ($idle.last_message -eq 'ACTIVE -> IDLE (triggers)') "ended by the triggers: $($idle.last_message)"
-Assert-True ($elapsed -ge 1.5) "confirm delay restarted ($elapsed s)"
+Assert-True ($idle.last_message -eq 'ACTIVE -> IDLE (triggers)') "quick press ended by the triggers: $($idle.last_message)"
+Assert-True ($elapsed -ge 1.4) "not before the confirm delay ($elapsed s)"
 
 # --- timer mode ignores the triggers
 Set-DriverConfig @{ auto_end = 'timer'; timer_seconds = 4; trigger_confirm_delay_ms = 300 } | Out-Null

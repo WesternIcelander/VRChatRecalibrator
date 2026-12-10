@@ -293,24 +293,31 @@ TEST_CASE("trigger end: triggers held at activation must be released first")
     CHECK(h.confirmations == 0);
 }
 
-TEST_CASE("trigger end: one trigger alone, or letting go during the delay, doesn't end it")
+TEST_CASE("trigger end: one trigger alone doesn't end it")
 {
     EndHarness h;
     h.Run(0.1, 0.0, 0.0);
     h.Run(3, 1.0, 0.0);
     h.Run(3, 0.0, 1.0);
+    h.Run(0.5, 1.0, 0.0);
     CHECK(h.confirmations == 0);
-    // Both pulled, but one let go after 0.2 s: the delay starts over.
-    h.Run(0.2, 1.0, 1.0);
-    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::Confirming);
-    h.Run(0.05, 1.0, 0.5);
     CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitPull);
-    const double again = h.now;
-    h.Run(0.2, 1.0, 1.0);
+}
+
+TEST_CASE("trigger end: a quick press of both ends it after the delay, even when let go")
+{
+    EndHarness h;
+    h.Run(0.1, 0.0, 0.0);
+    const double pressedAt = h.now;
+    h.Run(0.05, 1.0, 1.0); // a few frames only
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::Confirming);
+    h.Run(0.1, 0.0, 0.0); // let go: still latched
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::Confirming);
     CHECK(h.confirmations == 0);
-    h.Run(0.2, 1.0, 1.0);
+    h.Run(0.3, 0.0, 0.0);
     CHECK(h.confirmations == 1);
-    CHECK(h.confirmedAt - again >= 0.3);
+    CHECK(h.confirmedAt - pressedAt >= 0.3);
+    CHECK(h.confirmedAt - pressedAt < 0.3 + 0.012);
 }
 
 TEST_CASE("trigger end: unavailable hands, click levels, zero delay")
@@ -326,15 +333,13 @@ TEST_CASE("trigger end: unavailable hands, click levels, zero delay")
     h.Run(0.011, 1.0, 1.0);
     CHECK(h.confirmations == 1);
 
-    // Losing a hand during the delay resets the confirmation.
+    // Losing a hand during the delay doesn't cancel the latched confirm.
     EndHarness g;
     g.Run(0.1, 0.0, 0.0);
     g.Run(0.2, 1.0, 1.0);
     g.Run(0.05, 1.0, std::nullopt);
-    CHECK(g.d.GetPhase() == TriggerEndDetector::Phase::WaitPull);
-    g.Run(0.2, 1.0, 1.0);
-    CHECK(g.confirmations == 0);
-    g.Run(0.15, 1.0, 1.0);
+    CHECK(g.d.GetPhase() == TriggerEndDetector::Phase::Confirming);
+    g.Run(0.1, 1.0, std::nullopt);
     CHECK(g.confirmations == 1);
 
     // Threshold 1.0 needs a full pull.

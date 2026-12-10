@@ -87,6 +87,16 @@ bool TriggerEndDetector::Update(double now, std::optional<double> left, std::opt
     if (phase_ == Phase::Confirmed) {
         return false;
     }
+    // Once both were pulled together, the confirm is latched: a quick press
+    // and release is enough. The delay only keeps the T-pose up long enough
+    // for VRChat to register the confirm; letting go doesn't cancel it.
+    if (phase_ == Phase::Confirming) {
+        if (now - pulled_since_ >= confirmDelaySeconds) {
+            phase_ = Phase::Confirmed;
+            return true;
+        }
+        return false;
+    }
     // Each trigger must have been released once since activation (one held
     // while entering ACTIVE doesn't count), not necessarily at the same time.
     if (left && *left < kReleaseLevel) {
@@ -101,14 +111,12 @@ bool TriggerEndDetector::Update(double now, std::optional<double> left, std::opt
     }
     const bool pulled = left && right && *left >= threshold && *right >= threshold;
     if (!pulled) {
-        phase_ = Phase::WaitPull; // a trigger let go during the delay: start over
+        phase_ = Phase::WaitPull;
         return false;
     }
-    if (phase_ != Phase::Confirming) {
-        phase_ = Phase::Confirming;
-        pulled_since_ = now;
-    }
-    if (now - pulled_since_ >= confirmDelaySeconds) {
+    phase_ = Phase::Confirming;
+    pulled_since_ = now;
+    if (confirmDelaySeconds <= 0) {
         phase_ = Phase::Confirmed;
         return true;
     }

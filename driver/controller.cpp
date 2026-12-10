@@ -616,12 +616,12 @@ void Controller::EvaluateTriggers(double now)
         case TriggerEndDetector::Phase::WaitRelease:
             break;
         case TriggerEndDetector::Phase::WaitPull:
-            VRCR_LOG("triggers: %s, waiting for both >= %.2f (left %.2f, right %.2f)",
-                     previous == TriggerEndDetector::Phase::Confirming ? "let go during the confirm delay" : "both released",
+            (void)previous;
+            VRCR_LOG("triggers: both released, waiting for both >= %.2f (left %.2f, right %.2f)",
                      config_.trigger_threshold, l, r);
             break;
         case TriggerEndDetector::Phase::Confirming:
-            VRCR_LOG("triggers: both pulled (left %.2f, right %.2f), confirming for %d ms", l, r,
+            VRCR_LOG("triggers: both pulled (left %.2f, right %.2f), ending in %d ms", l, r,
                      config_.trigger_confirm_delay_ms);
             break;
         case TriggerEndDetector::Phase::Confirmed:

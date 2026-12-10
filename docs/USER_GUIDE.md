@@ -57,7 +57,7 @@ full reset lying down (SlimeVR assumes standing for that).
    T-pose, under your real head position. In VRChat your avatar stands in a T-pose.
    While it is active the laser pointers come out of the faked hands, so menus can't be used; you
    don't need them.
-4. **Pull both triggers** (release them first if you are holding them). VRChat takes this as the
+4. **Pull both triggers** (release them first if you are holding them; a quick press is enough). VRChat takes this as the
    calibration confirm; vrchatrecal sees the same pull, waits a moment so VRChat registers it, and
    switches back to real tracking.
 5. Your view and hands jump back to where they really are. That is expected. Check the avatar:

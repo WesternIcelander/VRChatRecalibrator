@@ -567,13 +567,16 @@ fallback). `Controller::EnterActive` resets it. Per frame it gets each hand's le
    triggers held while entering ACTIVE count only after they are let go; the two needn't be released
    at the same moment).
 2. `wait_pull`: both at or above `trigger_threshold` (default 0.5) at the same time.
-3. `confirming`: held for `trigger_confirm_delay_ms` (default 300); if either drops below the
-   threshold (or its hand becomes unavailable) it goes back to `wait_pull` and the delay starts over.
+3. `confirming`: latched once both were pulled together; after `trigger_confirm_delay_ms` (default
+   300) it ends, even if the triggers were let go in the meantime (a quick press is enough). The delay
+   only keeps the T-pose up while VRChat registers the confirm. (Until Phase 14 the triggers had to be
+   held for the whole delay; the user presses and releases at once, which made the first bed
+   calibration take 15 s.)
 4. `confirmed` → `StateMachine::TriggersConfirmed` → `ACTIVE -> IDLE (triggers)`.
 
 The hard timeout (30 s) always applies; timer mode never looks at the triggers. driver.log:
 `triggers: both released, waiting for both >= 0.80 (left 0.10, right 0.00)`,
-`triggers: both pulled (left 0.90, right 1.00), confirming for 300 ms`,
+`triggers: both pulled (left 0.90, right 1.00), ending in 300 ms`,
 `triggers: confirmed (left 0.90, right 1.00; left dev-1, right dev-2)`.
 
 Offline check (harness 3, stages `record triggers`): left hand = value + click, right hand = click
@@ -586,8 +589,8 @@ Integration test `tests/integration/09_triggers.ps1` (8.4): restarts test mode w
 mapping (status `left`/`right` follow `testrig-left`/`-right`, driver.log roles); arm + dashboard
 close in triggers mode with both triggers held → no end; released, each trigger alone, one below the
 threshold → no end; both pulled → IDLE (triggers) after ≥ 300 ms with the right values per hand in the
-log and the real (`lying_back`) poses back; with a 1.5 s confirm delay, letting go during the delay
-restarts it; timer mode (4 s) ignores pulled triggers and ends by the timer.
+log and the real (`lying_back`) poses back; with a 1.5 s confirm delay, a 150 ms press of both still
+ends it after the delay; timer mode (4 s) ignores pulled triggers and ends by the timer.
 
 ## Dashboard overlay tests (11.2, 11.6)
 
