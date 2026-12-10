@@ -177,7 +177,7 @@ Purpose: catch real-hardware surprises (SlimeVR update pattern, real controller 
 - [x] **10.2** 👤 Wear everything incl. elbow trackers; confirm tracking feels unchanged while idle.
 - [x] **10.3** 👤 Stand in a T-pose; Claude runs `ipc_cli record` (countdown) and checks `snapshot.json` (all serials, sane height and arm span).
 - [x] **10.4** 👤 Sit or lie down; Claude runs `ipc_cli activate` (debug build, timer mode 20 s); confirm in the SteamVR mirror / VRChat mirror that the T-pose appears at standing height under the head and real tracking returns. Then once more after a vertical space drag in OpenVR Advanced Settings (step 9.6): the T-pose must stand on the dragged floor (at the recorded height above it), and the overlay / `ipc_cli status` must warn that the play space is offset.
-- [ ] **10.5** 👤 Same as 10.4 with trigger mode: release, then pull both triggers; confirm it ends and the log shows the correct left/right values.
+- [x] **10.5** 👤 Same as 10.4 with trigger mode: release, then pull both triggers; confirm it ends and the log shows the correct left/right values.
 - [ ] **10.6** Claude: write findings to `docs/TESTING.md`; adjust the plan if anything failed.
 
 ### Phase 11 — Dashboard overlay
