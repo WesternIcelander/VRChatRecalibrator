@@ -20,6 +20,7 @@
 //   lose_tracking <serial> [on|off]          on: poseIsValid=false, Running_OutOfRange
 //   submit_mode always|on_change             always: resubmit every RunFrame (<=250 Hz);
 //                                            on_change: only when a pose/state changes
+//   quit                                     ask vrserver to shut SteamVR down (VREvent_DriverRequestedQuit)
 // Commands are executed on the RunFrame thread; the response is sent after the
 // command has been applied (and the new pose submitted).
 //
@@ -687,6 +688,14 @@ private:
                 return "error usage: submit_mode always|on_change";
             }
             m_alwaysSubmit = mode == "always";
+            return "ok";
+        }
+        if (cmd == "quit") {
+            // Asks vrserver to shut SteamVR down gracefully (every driver's Cleanup runs,
+            // apps get VREvent_Quit). Used by scripts/steamvr-test.ps1 stop: closing the
+            // vrmonitor window does not quit a SteamVR that is already up.
+            vr::VREvent_Data_t data{};
+            vr::VRServerDriverHost()->VendorSpecificEvent(0, vr::VREvent_DriverRequestedQuit, data, 0);
             return "ok";
         }
         return "error unknown command '" + cmd + "'";

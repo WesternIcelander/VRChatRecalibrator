@@ -144,10 +144,10 @@ function Wait-ProbeMatchesPreset([string]$PresetName, [double]$TimeoutSeconds = 
     }
 }
 
-# Lines of driver.log written since $Since (local time).
+# Lines of driver.log written since $Since (local time), one pipeline item per line.
 function Get-DriverLogLines([DateTime]$Since) {
     $path = Get-DriverLogPath
-    if (-not (Test-Path $path)) { return , @() }
+    if (-not (Test-Path $path)) { return }
     $lines = @()
     $fs = New-Object System.IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read,
         [IO.FileShare]'ReadWrite, Delete')
@@ -163,7 +163,7 @@ function Get-DriverLogLines([DateTime]$Since) {
             }
         }
     } finally { $fs.Dispose() }
-    return , $lines
+    return $lines # unrolled, so `Get-DriverLogLines | Where-Object` filters lines
 }
 
 # --- ipc_cli -------------------------------------------------------------------
