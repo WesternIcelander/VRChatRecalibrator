@@ -1,8 +1,9 @@
 # Called by the `zip` target (cmake/Package.cmake) in script mode:
 #   cmake -DCONFIG=<config> -DPACKAGE_PARENT=<build/package> -DZIP=<out.zip>
-#         -DDOCS=<file;file;...> -P MakeZip.cmake
+#         -DSOURCE_DIR=<repo> -DDOCS=<relative;paths> -P MakeZip.cmake
 # Zips PACKAGE_PARENT/vrchatrecal/ (the driver folder, kept as a folder in the
-# archive) plus the given documentation files at the top level. Release only:
+# archive) plus the given documentation files (same relative paths as in the
+# repository, so their links work). Release only:
 # the release build has no debug commands (`activate`, overlay --test-click).
 
 if(NOT CONFIG STREQUAL "Release")
@@ -19,10 +20,10 @@ file(MAKE_DIRECTORY "${stage}")
 file(COPY "${PACKAGE_PARENT}/vrchatrecal" DESTINATION "${stage}")
 set(entries vrchatrecal)
 foreach(doc IN LISTS DOCS)
-    if(EXISTS "${doc}")
-        get_filename_component(name "${doc}" NAME)
-        file(COPY "${doc}" DESTINATION "${stage}")
-        list(APPEND entries "${name}")
+    if(EXISTS "${SOURCE_DIR}/${doc}")
+        get_filename_component(sub "${doc}" DIRECTORY)
+        file(COPY "${SOURCE_DIR}/${doc}" DESTINATION "${stage}/${sub}")
+        list(APPEND entries "${doc}")
     endif()
 endforeach()
 

@@ -40,7 +40,8 @@ add_custom_target(zip
             -DCONFIG=$<CONFIG>
             "-DPACKAGE_PARENT=${CMAKE_BINARY_DIR}/package"
             "-DZIP=${VRCR_ZIP}"
-            "-DDOCS=${CMAKE_SOURCE_DIR}/README.md$<SEMICOLON>${CMAKE_SOURCE_DIR}/docs/INSTALL.md$<SEMICOLON>${CMAKE_SOURCE_DIR}/docs/USER_GUIDE.md"
+            "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            "-DDOCS=README.md$<SEMICOLON>docs/INSTALL.md$<SEMICOLON>docs/USER_GUIDE.md"
             -P "${CMAKE_SOURCE_DIR}/cmake/MakeZip.cmake"
     COMMENT "Creating ${VRCR_ZIP}"
     VERBATIM)

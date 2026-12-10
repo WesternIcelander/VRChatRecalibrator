@@ -924,7 +924,8 @@ warning; when the drag ends the floor, the replay and the warning go back.
 `scripts/build.ps1 -Config Release -Zip` builds the `zip` target (`cmake/Package.cmake`,
 `cmake/MakeZip.cmake`): `build/vrchatrecal-<version>.zip` (version = `project(VERSION)` in the root
 `CMakeLists.txt`) containing the `vrchatrecal/` driver folder from the `package` target plus
-`README.md`, `INSTALL.md` and `USER_GUIDE.md` at the top level. The target fails for any other
+`README.md`, `docs/INSTALL.md` and `docs/USER_GUIDE.md` (same paths as in the repository, so their links
+work). The target fails for any other
 configuration ("The zip is made from a Release build only"), so the zip never contains debug
 commands: `VRCR_DEBUG_COMMANDS` is only defined for Debug (`common/CMakeLists.txt`), the Release
 driver refuses `activate` (`ipc_cli activate` exit 3, checked by `05_ipc_status` in Release) and
