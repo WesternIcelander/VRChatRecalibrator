@@ -109,6 +109,7 @@ public:
     {
         try {
             PollEvents();
+            hooks::CheckChain();
             device_map::RefreshDeviceInfo();
             trigger_watch::RunFrame();
             m_controller.RunFrame();

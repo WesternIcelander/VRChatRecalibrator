@@ -162,7 +162,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 
 ### Phase 9 — Robustness and coexistence
 
-- [ ] **9.1** Space Calibrator: detect whether its hook is present on `TrackedDevicePoseUpdated` (installed driver + patched function prologue) and log which detour runs outermost. Record the finding in `docs/TESTING.md`.
+- [x] **9.1** Space Calibrator: detect whether its hook is present on `TrackedDevicePoseUpdated` (installed driver + patched function prologue) and log which detour runs outermost. Record the finding in `docs/TESTING.md`.
 - [ ] **9.2** Based on 9.1: make our hook the outermost (re-hook after SC's hook is detected) or, if not reliable, document that the snapshot must be recorded with the same SC calibration active. Write the result into `docs/INSTALL.md`.
 - [ ] **9.3** Failure handling: every detour body inside `try/catch(...)` falling through to the original; no allocations in the detour when idle. Integration test: simulated hook failures (wrong version string, forced `MH_CreateHook` failure via a debug setting) leave vrserver running and status reports "hooks unavailable".
 - [ ] **9.4** Measure pass-through overhead over 10 s idle (target well under 1 µs per call) and log it.

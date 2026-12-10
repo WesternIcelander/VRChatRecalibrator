@@ -235,6 +235,14 @@ bool Install() noexcept
             for (int m = 0; m < kMethods; ++m) {
                 void* target = hooks::VtableEntry(input, index[m]);
                 const std::string name = std::string(version) + "::" + kMethodNames[m];
+                std::string why;
+                if (hooked[m] > 0 && !hooks::OlderVersionHookable(target, &why)) {
+                    // Shim forwarding into the newer version's object; its
+                    // code is shared with other interfaces' shims (hooks.h).
+                    VRCR_LOG("trigger: %s at %p is %s: not hooked (a shim's calls reach the hooked newer version)",
+                             name.c_str(), target, why.c_str());
+                    continue;
+                }
                 if (hooks::IsHooked(target)) {
                     VRCR_LOG("trigger: %s at %p already hooked (same function as an earlier version)", name.c_str(),
                              target);

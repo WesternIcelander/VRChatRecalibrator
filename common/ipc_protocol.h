@@ -124,6 +124,12 @@ struct HookHealth {
     bool pose_hook = false;         // TrackedDevicePoseUpdated hooked
     std::string interface_version;  // e.g. "IVRServerDriverHost_006"
     std::string error;              // why hooks are unavailable
+    // Position of our TrackedDevicePoseUpdated hook among other hooks on it
+    // (hooks::Status): "only", "innermost", "outermost", "middle" or "".
+    std::string order;
+    std::vector<std::string> hooked_before; // modules hooked before ours (run after ours)
+    std::vector<std::string> hooked_after;  // modules that hooked over ours (run before ours)
+    std::string warning;            // e.g. another hook changes our replayed poses
 
     bool operator==(const HookHealth&) const = default;
 };

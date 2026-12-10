@@ -55,6 +55,18 @@
 .PARAMETER NoVrchatrecal
     Do not register the vrchatrecal driver (testrig only).
 
+.PARAMETER TestHook
+    Also register the test-only `testhook` driver (build/testrig/testhook), a stand-in for
+    OpenVR Space Calibrator that hooks TrackedDevicePoseUpdated the same way (hook-order tests).
+
+.PARAMETER TestHookSettings
+    JSON object merged into the driver_testhook settings section (with -TestHook),
+    e.g. '{"loadPriority": 20000}'.
+
+.PARAMETER ExtraSettings
+    JSON object whose sections are merged into steamvr.vrsettings for the run,
+    e.g. '{"power": {"turnOffScreensTimeout": 0.1}}'.
+
 .PARAMETER KeepOtherDrivers
     Leave the other installed drivers enabled.
 
@@ -74,6 +86,10 @@ param(
     [string]$TestrigSettings = '',
     [string]$DriverSettings = '',
     [switch]$NoVrchatrecal,
+    [switch]$TestHook,
+    [string]$TestHookSettings = '',
+    [string]$TestHookPath = '',
+    [string]$ExtraSettings = '',
     [switch]$KeepOtherDrivers,
     [int]$TimeoutSeconds = 90
 )
@@ -84,6 +100,9 @@ Set-StrictMode -Version 2
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $TestrigPath) { $TestrigPath = Join-Path $RepoRoot 'build\testrig\testrig' }
 if (-not $DriverPath) { $DriverPath = Join-Path $RepoRoot 'build\package\vrchatrecal' }
+if (-not $TestHookPath) { $TestHookPath = Join-Path $RepoRoot 'build\testrig\testhook' }
+# Driver names this script registers (folders with these manifest names are ours).
+$TestDriverNames = @('testrig', 'vrchatrecal', 'testhook')
 $VrProbe = Join-Path $RepoRoot "build\bin\$Config\vrprobe.exe"
 
 $StateDir = Join-Path $env:LOCALAPPDATA 'VRChatRecalibrator\steamvr-test'
@@ -469,7 +488,7 @@ function Restore-AppConfig($Entry) {
 # removed at stop unless they existed before the run.
 function Get-DriverConfigDirs($Loc) {
     $list = @()
-    foreach ($n in @('testrig', 'vrchatrecal')) {
+    foreach ($n in $TestDriverNames) {
         $p = Join-Path $Loc.Config $n
         $list += [pscustomobject]@{ path = $p; existed = (Test-Path -LiteralPath $p) }
     }
@@ -763,13 +782,14 @@ function Invoke-Start {
         if ((Invoke-Stop) -ne 0) { throw 'could not clean up the previous run' }
     }
 
-    foreach ($d in @($TestrigPath) + $(if ($NoVrchatrecal) { @() } else { @($DriverPath) })) {
+    $folders = @($TestrigPath) + $(if ($NoVrchatrecal) { @() } else { @($DriverPath) }) + $(if ($TestHook) { @($TestHookPath) } else { @() })
+    foreach ($d in $folders) {
         if (-not (Test-Path (Join-Path $d 'driver.vrdrivermanifest'))) {
             throw "driver folder not built: $d (run scripts/build.ps1 -Package)"
         }
     }
     if (-not (Test-Path $VrProbe)) { throw "vrprobe not built: $VrProbe" }
-    foreach ($name in @('testrig', 'vrchatrecal')) {
+    foreach ($name in $TestDriverNames) {
         if (Test-Path (Join-Path $loc.Runtime "drivers\$name")) {
             throw "a '$name' driver is installed in $($loc.Runtime)\drivers; remove it before testing"
         }
@@ -799,13 +819,14 @@ function Invoke-Start {
 
     $toRegister = @((Resolve-Path $TestrigPath).Path)
     if (-not $NoVrchatrecal) { $toRegister += (Resolve-Path $DriverPath).Path }
+    if ($TestHook) { $toRegister += (Resolve-Path $TestHookPath).Path }
     $toUnregister = @()
     foreach ($r in (Get-RegisteredDrivers)) {
         $isOurs = $false
         foreach ($t in $toRegister) { if (Test-SamePath $r $t) { $isOurs = $true } }
         if ($isOurs) { continue }
         $n = Get-ManifestName $r
-        if ($n -eq 'testrig' -or $n -eq 'vrchatrecal') { $toUnregister += $r }
+        if ($TestDriverNames -contains $n) { $toUnregister += $r }
     }
     # Folders that are already registered (e.g. from a crashed run without state) are
     # still unregistered at stop: they are ours.
@@ -839,6 +860,18 @@ function Invoke-Start {
             Set-Prop $dv 'data_dir' $TestDataDir
             Merge-JsonInto $dv $DriverSettings
         }
+        if ($TestHook) {
+            $th = Get-Section $settings 'driver_testhook'
+            Set-Prop $th 'enable' $true
+            Set-Prop $th 'log_path' (Join-Path $TestDataDir 'testhook.log')
+            Merge-JsonInto $th $TestHookSettings
+        }
+        if ($ExtraSettings) {
+            foreach ($sec in ($ExtraSettings | ConvertFrom-Json).PSObject.Properties) {
+                $target = Get-Section $settings $sec.Name
+                foreach ($p in $sec.Value.PSObject.Properties) { Set-Prop $target $p.Name $p.Value }
+            }
+        }
         $trackers = Get-Section $settings 'trackers'
         foreach ($k in $TrackerRoles.Keys) { Set-Prop $trackers "/devices/testrig/$k" $TrackerRoles[$k] }
 
@@ -848,7 +881,7 @@ function Invoke-Start {
             $disabled = @()
             foreach ($f in $folders) {
                 $n = Get-ManifestName $f
-                if (-not $n -or $n -eq 'testrig' -or $n -eq 'vrchatrecal') { continue }
+                if (-not $n -or $TestDriverNames -contains $n) { continue }
                 Set-Prop (Get-Section $settings "driver_$n") 'enable' $false
                 $disabled += $n
             }

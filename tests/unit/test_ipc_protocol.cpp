@@ -56,6 +56,9 @@ Status SampleStatus()
     s.config.fixed_heading_deg = 90;
     s.hooks.pose_hook = true;
     s.hooks.interface_version = "IVRServerDriverHost_006";
+    s.hooks.order = "innermost";
+    s.hooks.hooked_after = {"driver_01spacecalibrator.dll"};
+    s.hooks.warning = "w";
     s.triggers.available = false;
     s.triggers.reason = "trigger components created before the hooks";
     s.triggers.left = 0.25;

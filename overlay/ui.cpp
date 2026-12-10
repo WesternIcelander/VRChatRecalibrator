@@ -804,7 +804,10 @@ void Ui::DrawHealth(const ipc::Status* st, ImVec2 pos, ImVec2 size)
         y += Text(regular_, kFontSmall, ImVec2(valueX, y - 4), c, s, valueW + 36) + 6;
     };
 
-    if (st->hooks.pose_hook) {
+    if (st->hooks.pose_hook && !st->hooks.warning.empty()) {
+        row("Pose hook", Mark::Warn, "working, but see below", col::Amber);
+        detail(st->hooks.warning, col::Amber, 3);
+    } else if (st->hooks.pose_hook) {
         row("Pose hook", Mark::Ok, "working", col::Text);
     } else {
         row("Pose hook", Mark::Bad, "unavailable", Lighten(col::Red, 0.3f));

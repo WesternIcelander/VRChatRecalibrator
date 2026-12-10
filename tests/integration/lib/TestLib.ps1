@@ -301,25 +301,46 @@ function Invoke-Record([int]$WindowMs = 300) {
 if ($null -eq $global:VrcrTestrigSettings) { $global:VrcrTestrigSettings = @{} }
 
 # Restarts test-mode SteamVR through scripts/steamvr-test.ps1 (stop restores everything, start
-# backs up again) with other driver_testrig settings, e.g. @{ device_creation_delay_ms = 4000 } or
-# @{ manual_device_creation = $true }. The driver's data folder is emptied by start (snapshot and
-# config are gone). Waits until the driver answers on its pipe.
-function Restart-TestMode([hashtable]$TestrigSettings = @{}) {
+# backs up again) with other settings: -TestrigSettings (driver_testrig, e.g.
+# @{ device_creation_delay_ms = 4000 } or @{ manual_device_creation = $true }), -DriverSettings
+# (driver_vrchatrecal), -TestHook / -TestHookSettings (register the Space Calibrator stand-in
+# `testhook`), -ExtraSettings (other steamvr.vrsettings sections, @{ power = @{ ... } }).
+# The driver's data folder is emptied by start (snapshot and config are gone). Waits until the
+# driver answers on its pipe. $global:VrcrSessionExtra is true while anything but testrig
+# settings differs from the defaults (see Restart-TestModeIfNotDefault).
+function Restart-TestMode {
+    param([hashtable]$TestrigSettings = @{}, [hashtable]$DriverSettings = @{}, [switch]$TestHook,
+        [hashtable]$TestHookSettings = @{}, [hashtable]$ExtraSettings = @{}, [switch]$NoWaitIpc)
     $script = Join-Path $script:RepoRoot 'scripts\steamvr-test.ps1'
     & powershell -NoProfile -ExecutionPolicy Bypass -File $script stop | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "steamvr-test stop failed (exit $LASTEXITCODE)" }
     $startArgs = @('start', '-Config', $global:VrcrConfig)
     if ($global:VrcrKeepOtherDrivers) { $startArgs += '-KeepOtherDrivers' }
-    if ($TestrigSettings.Count -gt 0) {
-        # Windows PowerShell strips unescaped double quotes from native arguments.
-        $startArgs += @('-TestrigSettings', (($TestrigSettings | ConvertTo-Json -Compress) -replace '"', '\"'))
-    }
+    # Windows PowerShell strips unescaped double quotes from native arguments.
+    $q = { param($h) (($h | ConvertTo-Json -Compress -Depth 5) -replace '"', '\"') }
+    if ($TestrigSettings.Count -gt 0) { $startArgs += @('-TestrigSettings', (& $q $TestrigSettings)) }
+    if ($DriverSettings.Count -gt 0) { $startArgs += @('-DriverSettings', (& $q $DriverSettings)) }
+    if ($TestHook) { $startArgs += '-TestHook' }
+    if ($TestHookSettings.Count -gt 0) { $startArgs += @('-TestHookSettings', (& $q $TestHookSettings)) }
+    if ($ExtraSettings.Count -gt 0) { $startArgs += @('-ExtraSettings', (& $q $ExtraSettings)) }
     & powershell -NoProfile -ExecutionPolicy Bypass -File $script @startArgs | Out-Host
     $rc = $LASTEXITCODE
     $global:VrcrTestrigSettings = if ($rc -eq 0) { $TestrigSettings } else { @{} }
+    $global:VrcrSessionExtra = ($rc -eq 0) -and ($DriverSettings.Count -gt 0 -or $TestHook -or $ExtraSettings.Count -gt 0)
     if ($rc -ne 0) { throw "steamvr-test start failed (exit $rc)" }
-    Wait-IpcStatus 30 | Out-Null
+    if (-not $NoWaitIpc) { Wait-IpcStatus 30 | Out-Null }
 }
+
+# Restarts test mode with these testrig settings unless the session already runs with exactly
+# them and nothing else non-default.
+function Restart-TestModeIfNotDefault([hashtable]$TestrigSettings = @{}) {
+    $same = -not $global:VrcrSessionExtra -and
+        (($global:VrcrTestrigSettings | ConvertTo-Json -Compress) -eq ($TestrigSettings | ConvertTo-Json -Compress))
+    if (-not $same) { Restart-TestMode -TestrigSettings $TestrigSettings }
+}
+
+# testhook's own log (data folder of the run).
+function Get-TestHookLogLines { $p = Join-Path (Get-TestDataDir) 'testhook.log'; if (Test-Path $p) { return Get-Content $p } }
 
 # Polls status until $Predicate (scriptblock taking the status) is true; returns the status.
 function Wait-DriverStatus([scriptblock]$Predicate, [double]$TimeoutSeconds, [string]$What) {
@@ -333,4 +354,10 @@ function Wait-DriverStatus([scriptblock]$Predicate, [double]$TimeoutSeconds, [st
         }
         Start-Sleep -Milliseconds 100
     }
+}
+
+# SteamVR's log folder (vrserver.txt), from openvrpaths.vrpath.
+function Get-SteamVrLogDir {
+    $p = [IO.File]::ReadAllText((Join-Path $env:LOCALAPPDATA 'openvr\openvrpaths.vrpath')) | ConvertFrom-Json
+    return @($p.log)[0]
 }

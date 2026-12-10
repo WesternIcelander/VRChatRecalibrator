@@ -57,6 +57,25 @@ public:
         }
     }
 
+    void StrList(const char* key, std::vector<std::string>& out)
+    {
+        if (const json* v = Find(key)) {
+            std::vector<std::string> list;
+            if (!v->is_array()) {
+                Fail(key, "expected an array of strings");
+                return;
+            }
+            for (const json& e : *v) {
+                if (!e.is_string()) {
+                    Fail(key, "expected an array of strings");
+                    return;
+                }
+                list.push_back(e.get<std::string>());
+            }
+            out = std::move(list);
+        }
+    }
+
     void Bool(const char* key, bool& out)
     {
         if (const json* v = Find(key)) {
@@ -381,6 +400,10 @@ json StatusToJson(const Status& s)
              {"pose_hook", s.hooks.pose_hook},
              {"interface_version", s.hooks.interface_version},
              {"error", s.hooks.error},
+             {"order", s.hooks.order},
+             {"hooked_before", s.hooks.hooked_before},
+             {"hooked_after", s.hooks.hooked_after},
+             {"warning", s.hooks.warning},
          }},
         {"triggers",
          {
@@ -437,6 +460,10 @@ bool StatusFromJson(const json& j, Status& out, std::string* error)
         g.Bool("pose_hook", s.hooks.pose_hook);
         g.Str("interface_version", s.hooks.interface_version);
         g.Str("error", s.hooks.error);
+        g.Str("order", s.hooks.order);
+        g.StrList("hooked_before", s.hooks.hooked_before);
+        g.StrList("hooked_after", s.hooks.hooked_after);
+        g.Str("warning", s.hooks.warning);
     }
     if (const json* t = SubObject(f, "triggers"); t && f.Ok()) {
         Fields g(*t, "status.triggers", err);

@@ -5,6 +5,7 @@
 #include <MinHook.h>
 #include <openvr_driver.h>
 
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <utility>
@@ -63,21 +64,46 @@ void* VtableEntry(void* object, int index) noexcept
 
 namespace {
 
+constexpr size_t kPrologueBytes = 16;
+
 struct InstalledHook {
-    void* target;
+    void* target = nullptr;
     std::string name;
+    bool pose = false;                       // a TrackedDevicePoseUpdated hook
+    unsigned char ours[kPrologueBytes] = {}; // prologue right after our MH_EnableHook
+    unsigned char seen[kPrologueBytes] = {}; // prologue at the last CheckChain
+    std::string hookedBefore;                // foreign hook present when ours was installed
+    std::vector<std::string> hookedAfter;    // modules that hooked over ours
+    bool removed = false;                    // our jump is gone (no jump at all any more)
 };
 
 std::mutex g_mutex; // guards everything below (not used by detours)
 std::vector<InstalledHook> g_hooks;
 Status g_status;
+ULONGLONG g_lastChainCheck = 0;
+// Set when Uninstall had to leave hooks in place (another hook chained over
+// ours): MinHook stays initialized and the DLL is pinned.
+bool g_leftInstalled = false;
 
-std::string ModuleOf(const void* address)
+bool Readable(const void* p, size_t n) noexcept
+{
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!p || VirtualQuery(p, &mbi, sizeof mbi) != sizeof mbi || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) {
+        return false;
+    }
+    const auto start = reinterpret_cast<uintptr_t>(p);
+    const auto end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    return start + n <= end;
+}
+
+std::string ModuleName(const void* address)
 {
     HMODULE module = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    if (!address ||
+        !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             static_cast<LPCWSTR>(address), &module)) {
-        return "?";
+        return {};
     }
     char path[MAX_PATH] = {};
     GetModuleFileNameA(module, path, MAX_PATH);
@@ -85,42 +111,146 @@ std::string ModuleOf(const void* address)
     return slash ? slash + 1 : path;
 }
 
-// Logs where a hook target lives and whether its first instruction is
-// already a jump (another hook, e.g. Space Calibrator's, may be installed).
-void LogTarget(const char* name, void* target)
+std::string ModuleOf(const void* address)
 {
-    const auto* code = static_cast<const unsigned char*>(target);
-    unsigned char b[6] = {};
-    std::memcpy(b, code, sizeof b);
-    const bool jump = b[0] == 0xE9 || (b[0] == 0xFF && b[1] == 0x25) || (b[0] == 0x48 && b[1] == 0xFF && b[2] == 0x25);
-    VRCR_LOG("hook target %s at %p in %s, first bytes %02X %02X %02X %02X %02X %02X%s", name, target,
-             ModuleOf(target).c_str(), b[0], b[1], b[2], b[3], b[4], b[5],
-             jump ? " (starts with a jump: hooked by someone else, or an incremental-link thunk)" : "");
+    std::string m = ModuleName(address);
+    return m.empty() ? std::string("?") : m;
 }
 
-} // namespace
-
-bool IsHooked(void* target)
+const std::string& OurModule()
 {
-    std::lock_guard lock(g_mutex);
-    for (const auto& h : g_hooks) {
-        if (h.target == target) {
-            return true;
-        }
+    static const std::string name = ModuleName(reinterpret_cast<const void*>(&AnalyzeJump));
+    return name;
+}
+
+// Destination of the jump instruction at `c`, or nullptr if it isn't one.
+const unsigned char* JumpDest(const unsigned char* c) noexcept
+{
+    if (!Readable(c, 2)) {
+        return nullptr;
     }
-    return false;
+    if (c[0] == 0xEB) {
+        return c + 2 + static_cast<int8_t>(c[1]);
+    }
+    if (c[0] == 0xE9 && Readable(c, 5)) {
+        int32_t d;
+        std::memcpy(&d, c + 1, 4);
+        return c + 5 + d;
+    }
+    const size_t o = (c[0] == 0x48 && Readable(c, 3) && c[1] == 0xFF && c[2] == 0x25) ? 1 : 0;
+    if (Readable(c, o + 6) && c[o] == 0xFF && c[o + 1] == 0x25) {
+        int32_t d;
+        std::memcpy(&d, c + o + 2, 4);
+        const unsigned char* slot = c + o + 6 + d;
+        if (!Readable(slot, 8)) {
+            return nullptr;
+        }
+        const unsigned char* t;
+        std::memcpy(&t, slot, 8);
+        return t;
+    }
+    return nullptr;
 }
 
-namespace {
+std::string BytesText(const void* code)
+{
+    if (!Readable(code, 16)) {
+        return "(unreadable)";
+    }
+    const auto* b = static_cast<const unsigned char*>(code);
+    std::string out;
+    char buf[4];
+    for (int i = 0; i < 16; ++i) {
+        std::snprintf(buf, sizeof buf, i ? " %02X" : "%02X", b[i]);
+        out += buf;
+    }
+    return out;
+}
+
+// Name for the owner of a foreign hook: the module its jump chain ends in.
+std::string HookOwner(const JumpInfo& j)
+{
+    if (!j.module.empty()) {
+        return j.module;
+    }
+    char buf[48];
+    std::snprintf(buf, sizeof buf, "unknown (code at %p)", j.final);
+    return buf;
+}
+
+// Recomputes Status::hookedBefore/After/order/warning from the pose hooks.
+// Caller holds g_mutex.
+void UpdateChainStatusLocked()
+{
+    g_status.hookedBefore.clear();
+    g_status.hookedAfter.clear();
+    bool removed = false;
+    auto add = [](std::vector<std::string>& list, const std::string& m) {
+        for (const auto& x : list) {
+            if (x == m) {
+                return;
+            }
+        }
+        list.push_back(m);
+    };
+    for (const auto& h : g_hooks) {
+        if (!h.pose) {
+            continue;
+        }
+        if (!h.hookedBefore.empty()) {
+            add(g_status.hookedBefore, h.hookedBefore);
+        }
+        for (const auto& m : h.hookedAfter) {
+            add(g_status.hookedAfter, m);
+        }
+        removed = removed || h.removed;
+    }
+    if (!g_status.poseHookActive) {
+        g_status.order.clear();
+    } else if (g_status.hookedBefore.empty()) {
+        g_status.order = g_status.hookedAfter.empty() ? "only" : "innermost";
+    } else {
+        g_status.order = g_status.hookedAfter.empty() ? "outermost" : "middle";
+    }
+    g_status.warning.clear();
+    if (!g_status.hookedBefore.empty()) {
+        std::string list;
+        for (const auto& m : g_status.hookedBefore) {
+            list += (list.empty() ? "" : ", ") + m;
+        }
+        g_status.warning = "TrackedDevicePoseUpdated was already hooked by " + list +
+                           " when vrchatrecal loaded, so that hook runs after ours and changes the replayed poses "
+                           "(Space Calibrator would apply its offsets to the fake T-pose). Make vrchatrecal load "
+                           "first: give driver_vrchatrecal a higher loadPriority than that driver.";
+    }
+    if (removed) {
+        g_status.warning += std::string(g_status.warning.empty() ? "" : " ") +
+                            "Our hook on TrackedDevicePoseUpdated was removed by another module.";
+    }
+}
 
 // Caller holds g_mutex.
-bool HookFunctionLocked(void* target, void* detour, void** original, const char* name)
+bool HookFunctionLocked(void* target, void* detour, void** original, const char* name, bool pose)
 {
     if (!target) {
         VRCR_LOG("hook %s: no target address", name);
         return false;
     }
-    LogTarget(name, target);
+    // Is someone else's hook already there? (A jump that stays inside the
+    // target's own module is an incremental-link thunk, not a hook.)
+    const JumpInfo pre = AnalyzeJump(target);
+    std::string before;
+    if (pre.jump && pre.module != ModuleName(target)) {
+        before = HookOwner(pre);
+    }
+    VRCR_LOG("hook target %s at %p in %s, first bytes %s%s%s", name, target, ModuleOf(target).c_str(),
+             BytesText(target).c_str(), pre.jump ? ", jumps to code in " : "",
+             pre.jump ? (pre.module.empty() ? "unknown memory" : pre.module.c_str()) : "");
+    if (!before.empty()) {
+        VRCR_LOG("hook %s: already hooked by %s; ours is installed over it, so ours runs FIRST and %s runs after "
+                 "ours (it sees our output)",
+                 name, before.c_str(), before.c_str());
+    }
     MH_STATUS st = MH_CreateHook(target, detour, original);
     if (st != MH_OK) {
         VRCR_LOG("hook %s: MH_CreateHook failed: %s", name, MH_StatusToString(st));
@@ -134,12 +264,90 @@ bool HookFunctionLocked(void* target, void* detour, void** original, const char*
         MH_RemoveHook(target);
         return false;
     }
-    g_hooks.push_back({target, name});
+    InstalledHook h;
+    h.target = target;
+    h.name = name;
+    h.pose = pose;
+    h.hookedBefore = before;
+    if (Readable(target, kPrologueBytes)) {
+        std::memcpy(h.ours, target, kPrologueBytes);
+    }
+    std::memcpy(h.seen, h.ours, kPrologueBytes);
+    g_hooks.push_back(std::move(h));
     VRCR_LOG("hook %s: installed", name);
     return true;
 }
 
 } // namespace
+
+
+bool IsForwardingThunk(const void* code) noexcept
+{
+    // mov rcx, [rcx+disp8]          48 8B 49 xx
+    // mov reg, [rcx]                (48|4C) 8B modrm  (mod 00, rm 001)
+    // jmp [reg+disp]                [REX] FF modrm    (reg field 4, mod 00/01/10)
+    if (!Readable(code, 16)) {
+        return false;
+    }
+    const auto* b = static_cast<const unsigned char*>(code);
+    if (b[0] != 0x48 || b[1] != 0x8B || b[2] != 0x49) {
+        return false;
+    }
+    if ((b[4] != 0x48 && b[4] != 0x4C) || b[5] != 0x8B || (b[6] & 0xC7) != 0x01) {
+        return false;
+    }
+    size_t i = 7;
+    if (b[i] == 0x48 || b[i] == 0x49 || b[i] == 0x41) {
+        ++i;
+    }
+    if (b[i] != 0xFF) {
+        return false;
+    }
+    const unsigned char modrm = b[i + 1];
+    return ((modrm >> 3) & 7) == 4 && (modrm >> 6) != 3;
+}
+
+bool OlderVersionHookable(const void* code, std::string* why)
+{
+    if (IsForwardingThunk(code)) {
+        if (why) *why = "a forwarding thunk (first bytes " + BytesText(code) + ")";
+        return false;
+    }
+    const JumpInfo j = AnalyzeJump(code);
+    if (j.jump && j.module != ModuleName(code)) {
+        if (why) *why = "already hooked by " + HookOwner(j) + ", so its code can't be checked for a forwarding thunk";
+        return false;
+    }
+    return true;
+}
+JumpInfo AnalyzeJump(const void* code) noexcept
+{
+    JumpInfo info;
+    try {
+        const auto* c = static_cast<const unsigned char*>(code);
+        const unsigned char* d = JumpDest(c);
+        info.jump = d != nullptr;
+        for (int hops = 0; d && hops < 8; ++hops) {
+            c = d;
+            d = JumpDest(c);
+        }
+        info.final = c;
+        info.module = ModuleName(c);
+    } catch (...) {
+    }
+    return info;
+}
+
+bool IsHooked(void* target)
+{
+    std::lock_guard lock(g_mutex);
+    for (const auto& h : g_hooks) {
+        if (h.target == target) {
+            return true;
+        }
+    }
+    return false;
+}
 
 bool HookFunction(void* target, void* detour, void** original, const char* name)
 {
@@ -148,8 +356,72 @@ bool HookFunction(void* target, void* detour, void** original, const char* name)
         VRCR_LOG("hook %s: MinHook not initialized", name);
         return false;
     }
-    return HookFunctionLocked(target, detour, original, name);
+    return HookFunctionLocked(target, detour, original, name, false);
 }
+
+void CheckChain() noexcept
+{
+    try {
+        std::lock_guard lock(g_mutex);
+        const ULONGLONG now = GetTickCount64();
+        if (now - g_lastChainCheck < 1000) {
+            return;
+        }
+        g_lastChainCheck = now;
+        bool changed = false;
+        for (auto& h : g_hooks) {
+            unsigned char cur[kPrologueBytes] = {};
+            if (!Readable(h.target, kPrologueBytes)) {
+                continue;
+            }
+            std::memcpy(cur, h.target, kPrologueBytes);
+            if (std::memcmp(cur, h.seen, kPrologueBytes) == 0) {
+                continue;
+            }
+            std::memcpy(h.seen, cur, kPrologueBytes);
+            changed = true;
+            if (std::memcmp(cur, h.ours, kPrologueBytes) == 0) {
+                h.removed = false;
+                VRCR_LOG("hook chain: %s starts with our jump again", h.name.c_str());
+                continue;
+            }
+            const JumpInfo j = AnalyzeJump(h.target);
+            if (!j.jump) {
+                h.removed = true;
+                VRCR_LOG("hook chain: %s no longer starts with a jump (first bytes %s): our hook was removed by "
+                         "another module",
+                         h.name.c_str(), BytesText(h.target).c_str());
+                continue;
+            }
+            h.removed = false;
+            if (j.module == OurModule()) {
+                VRCR_LOG("hook chain: %s changed but still leads to our detour", h.name.c_str());
+                continue;
+            }
+            const std::string owner = HookOwner(j);
+            bool known = false;
+            for (const auto& m : h.hookedAfter) {
+                known = known || m == owner;
+            }
+            if (!known) {
+                h.hookedAfter.push_back(owner);
+            }
+            VRCR_LOG("hook chain: %s was hooked over ours by %s (installed after ours): %s runs first, ours runs "
+                     "after it%s",
+                     h.name.c_str(), owner.c_str(), owner.c_str(),
+                     h.pose && h.hookedBefore.empty() ? " and our replayed poses go straight to vrserver" : "");
+        }
+        if (changed) {
+            const std::string before = g_status.order;
+            UpdateChainStatusLocked();
+            if (g_status.order != before) {
+                VRCR_LOG("hooks: pose hook order now %s", g_status.order.c_str());
+            }
+        }
+    } catch (...) {
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Detour bookkeeping
@@ -274,6 +546,19 @@ void InstallLocked()
         }
         void* target = VtableEntry(host, index);
         const std::string name = std::string(version) + "::TrackedDevicePoseUpdated";
+        std::string why;
+        if (hooked > 0 && !OlderVersionHookable(target, &why)) {
+            // An older version's shim forwards into the newer interface
+            // object, whose hooked function then sees the call. The linker
+            // folds identical shims, so this code is shared with other
+            // interfaces' shims (seen: _005::TrackedDevicePoseUpdated ==
+            // IVRDriverInput_004::UpdateBooleanComponent) and a detour here
+            // would get calls with other arguments (hooks.h).
+            VRCR_LOG("hooks: %s at %p is %s: not hooked (a shim's calls reach the hooked %s)", name.c_str(), target,
+                     why.c_str(), g_status.poseHookVersions.front().c_str());
+            g_status.poseHookVersions.push_back(version);
+            continue;
+        }
         bool already = false;
         for (const auto& h : g_hooks) {
             if (h.target == target) {
@@ -291,7 +576,7 @@ void InstallLocked()
             continue;
         }
         if (HookFunctionLocked(target, kPoseDetours[hooked], reinterpret_cast<void**>(&g_poseOriginal[hooked]),
-                               name.c_str())) {
+                               name.c_str(), true)) {
             ++hooked;
             g_status.poseHookVersions.push_back(version);
         }
@@ -305,6 +590,9 @@ void InstallLocked()
         return;
     }
     g_status.poseHookActive = true;
+    UpdateChainStatusLocked();
+    VRCR_LOG("hooks: pose hook order: %s%s%s", g_status.order.c_str(), g_status.warning.empty() ? "" : ": ",
+             g_status.warning.c_str());
 }
 
 } // namespace

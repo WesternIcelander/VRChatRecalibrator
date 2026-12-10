@@ -100,6 +100,20 @@ struct Status {
     int poseVtableIndex = -1;              // index of TrackedDevicePoseUpdated in IVRServerDriverHost
     std::vector<std::string> poseHookVersions; // host versions whose function is hooked
     std::string error;                     // last failure, empty if none
+
+    // Hook chain on TrackedDevicePoseUpdated (9.1). With MinHook chaining the
+    // hook installed last runs first. `hookedBefore`: modules whose hook was
+    // already on the function when ours was installed, so they run *after*
+    // ours and see (and may change) our replayed poses, e.g. Space
+    // Calibrator's 01spacecalibrator. `hookedAfter`: modules that hooked over
+    // ours later; they run before ours (good: we get their result and our
+    // replayed pose goes straight to vrserver).
+    std::vector<std::string> hookedBefore;
+    std::vector<std::string> hookedAfter;
+    // "only", "innermost" (others run before ours), "outermost" (others run
+    // after ours), "middle", or "" when the pose hook is not active.
+    std::string order;
+    std::string warning;                   // set when another hook runs after ours, or ours was removed
 };
 
 // Initializes MinHook and hooks IVRServerDriverHost::TrackedDevicePoseUpdated
@@ -114,6 +128,35 @@ void Uninstall() noexcept;
 
 Status GetStatus();
 bool PoseHookActive() noexcept;
+
+// RunFrame thread, about once a second: compares the first bytes of every
+// hooked function with the jump MinHook wrote for us. A different jump means
+// another module hooked over ours (logged once per module, recorded in
+// Status::hookedAfter); no jump means our patch was removed by someone.
+void CheckChain() noexcept;
+
+// Analysis of a function prologue (exposed for logging and tests).
+struct JumpInfo {
+    bool jump = false;           // starts with a jmp (E9, EB, FF 25, 48 FF 25)
+    const void* final = nullptr; // where the jump chain ends (first non-jump code)
+    std::string module;          // module containing `final` ("" if none, e.g. a MinHook relay)
+};
+JumpInfo AnalyzeJump(const void* code) noexcept;
+
+// True if `code` is a shim that only forwards the call into another object's
+// vtable (mov rcx,[rcx+8]; mov rax,[rcx]; jmp [rax+N]). vrserver's older
+// interface versions are such shims around the newest one, and the linker
+// folds identical shims of different interfaces into one function (seen:
+// IVRServerDriverHost_005::TrackedDevicePoseUpdated is the same code as
+// IVRDriverInput_004::UpdateBooleanComponent), so they must not be hooked: the
+// detour would also get other interfaces' calls with other arguments.
+bool IsForwardingThunk(const void* code) noexcept;
+
+// Whether an older interface version's function (a newer version is already
+// hooked) should be hooked too: not if it is a forwarding thunk, and not if
+// another module has already hooked it (its original code can't be checked,
+// and it is most likely such a thunk). `why` gets the reason.
+bool OlderVersionHookable(const void* code, std::string* why);
 
 // Number of TrackedDevicePoseUpdated calls seen by the detour since Install.
 unsigned long long PoseCallCount() noexcept;

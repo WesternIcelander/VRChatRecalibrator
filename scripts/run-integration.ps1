@@ -34,6 +34,7 @@ $Filter = @($Filter | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $global:VrcrConfig = $Config
 $global:VrcrKeepOtherDrivers = [bool]$KeepOtherDrivers
 $global:VrcrTestrigSettings = @{}  # tests may restart test mode with other testrig settings (Restart-TestMode)
+$global:VrcrSessionExtra = $false  # driver/testhook/extra settings changed by a test (Restart-TestMode)
 
 function Invoke-SteamVrTest([string[]]$ScriptArgs) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File $SteamVrTest @ScriptArgs | Out-Host

@@ -616,3 +616,116 @@ Findings from the first runs:
   texture). `TestClicker` now retries an unresolved target for 30 frames before giving up.
 - When an overlay is restarted while the dashboard is open, SteamVR shows the new overlay with the
   same key again, so it is visible (and clicks start) before `Show-OverlayDashboard` is called.
+
+## Coexistence with other pose hooks / Space Calibrator (9.1, 9.2)
+
+### Space Calibrator on this machine
+
+Not installed (2026-12): no `01spacecalibrator` folder in `SteamVR\drivers`, not registered in
+`openvrpaths.vrpath` (registered: Virtual Desktop's `OpenVRDriver`, `Documents\driver_asvr\asvr`), no
+`driver_01spacecalibrator` section in `steamvr.vrsettings`, never mentioned in `vrserver.txt`. So the
+interaction was tested with a stand-in driver (`testhook`, below) built from Space Calibrator's source.
+
+### How Space Calibrator hooks (source read 2026-12)
+
+Same scheme in pushrax/OpenVR-SpaceCalibrator (`OpenVR-SpaceCalibratorDriver/InterfaceHookInjector.cpp`,
+`Hooking.h`) and the maintained hyblocker fork (`src/driver/interface_hook_injector.cpp`, `hooking.h`;
+also the Steam release):
+
+- Driver `01spacecalibrator` (`alwaysActivate`). The hyblocker fork ships
+  `driver_01spacecalibrator.loadPriority = 9999` in its `default.vrsettings`, so it loads before nearly
+  every driver; pushrax's original relies on the `01` name (alphabetical order at equal priority).
+- `Init` → `InjectHooks`: `MH_Initialize`, then MinHook on `IVRDriverContext::GetGenericInterface`
+  (vtable slot 0 of its own context object, i.e. the function body shared by every driver's context).
+- That detour calls the original and, the first time anyone asks for `IVRServerDriverHost_005` / `_006`,
+  hooks `TrackedDevicePoseUpdated` (vtable slot 1 of the returned object) with
+  `MH_CreateHook(vtable[1], ...)` + `MH_EnableHook`: the function code is patched, like ours. So its pose
+  hook is installed **lazily, during the first `GetGenericInterface(IVRServerDriverHost_00x)` call after
+  its Init** — by whichever driver asks next (in our `hooks::Install` too, if SC loaded first).
+- Pose detour: copies the pose (only when `unPoseStructSize == sizeof(DriverPose_t)`), sends it to its
+  app over IPC (calibration / continuous calibration read these poses), applies the device's
+  transform to `qWorldFromDriverRotation` / `vecWorldFromDriverTranslation` (or moves "hidden" trackers
+  9001 m up), may drop the pose (`HandleDevicePoseUpdated` returns false), then calls the original.
+- `Cleanup` → `DisableHooks`: `MH_RemoveHook` for each hook (restores the bytes it saved when it hooked)
+  and `MH_Uninitialize`.
+
+### Hook order
+
+MinHook chaining: a second `MH_CreateHook` on an already patched function copies the existing `jmp`
+into its trampoline and patches the function again, so **the hook installed last runs first**; each
+detour passes its (possibly changed) pose on to the earlier one, the first-installed hook runs last,
+right before vrserver's code.
+
+What we need: our hook must run **last** ("innermost", installed first):
+
+- recording must see the final poses (with SC's calibration applied), the ones apps see;
+- the replayed poses must reach vrserver unchanged.
+
+If ours runs first ("outermost", SC installed first), we record uncalibrated tracker poses and SC then
+applies its offset `T` on top of the replayed pose: the tracker ends up at `T·A·S⁻¹·p` instead of
+`A·S⁻¹·T·p`. With a yaw rotation in `T` and an anchor `A` far from where the snapshot was recorded,
+the difference is `(R_T − I)·t_A − (R_A − I)·t_T` — e.g. 30° of SC yaw and 2 m to the bed puts the
+trackers ~1 m away from the replayed headset. Recording "with the same SC calibration active" does
+not fix this, so the plan's fallback (document that) is not enough; the order has to be right.
+
+### Detection (driver)
+
+- At hook time `hooks.cpp` follows the target's jump chain (`E9`/`EB`/`FF 25`/`48 FF 25`, also through
+  a MinHook relay) to the module it ends in. A jump into another module = a hook installed before ours:
+  `hook X: already hooked by driver_01spacecalibrator.dll; ours is installed over it, so ours runs FIRST ...`.
+- After `MH_EnableHook` the first 16 bytes (our jump) are kept; `hooks::CheckChain()` (RunFrame, once a
+  second) compares them: a jump into another module = someone hooked over ours
+  (`hook chain: X was hooked over ours by driver_testhook.dll (installed after ours): ... runs first, ours
+  runs after it`), no jump = our patch was removed.
+- Status `hooks.order`: `only`, `innermost` (others hooked after ours: good), `outermost` (others hooked
+  before ours: they change our replayed poses), `middle`; `hooks.hooked_before` / `hooked_after` (module
+  names) and `hooks.warning` (outermost / removed). Logged at Init (`hooks: pose hook order: ...`) and on
+  change. The overlay shows the warning under "Pose hook".
+
+### Forwarding thunks (found while testing 9.1)
+
+The 16-byte dumps of the hook targets showed that vrserver's older interface versions are one-line shims
+into the newest object, and that the linker folded identical shims of different interfaces into one
+function:
+
+```
+IVRServerDriverHost_005::TrackedDevicePoseUpdated  48 8B 49 08 48 8B 01 48 FF 60 08   mov rcx,[rcx+8]; mov rax,[rcx]; jmp [rax+8]
+IVRDriverInput_004::UpdateBooleanComponent         (same address)
+IVRDriverInput_004::CreateBooleanComponent         48 8B 49 08 48 8B 01 48 FF 20      ... jmp [rax]
+IVRDriverInput_004::CreateScalarComponent          48 8B 49 08 4C 8B 11 49 FF 62 10   ... jmp [r10+10h]
+IVRDriverInput_004::UpdateScalarComponent          48 8B 49 08 48 8B 01 48 FF 60 18   ... jmp [rax+18h]
+```
+
+`IVRServerDriverHost_006::TrackedDevicePoseUpdated` and `IVRDriverInput_005`/`_003`/`_002`/`_001` are real
+functions. A detour on a folded shim also receives every other interface's calls through that code (the
+`_005` pose detour would get `UpdateBooleanComponent(handle, bool, double)` calls and read a pose from the
+bool) — a latent crash before 9.1, also present in Space Calibrator's `_005` hook. Now an **older**
+version (a newer one is already hooked) is not hooked when it is a forwarding thunk
+(`hooks::IsForwardingThunk`) or already starts with another module's jump (can't be checked; most likely
+such a thunk): `hooks: IVRServerDriverHost_005::TrackedDevicePoseUpdated at ... is a forwarding thunk
+(...): not hooked (a shim's calls reach the hooked IVRServerDriverHost_006)`. Its calls still reach our
+detour through the hooked newest function.
+
+### `testhook` (test-only Space Calibrator stand-in)
+
+`testrig/testhook/driver_testhook.cpp`, folder `build/testrig/testhook/` (target `testhook_package`).
+Hooks exactly like Space Calibrator (`GetGenericInterface` detour, lazy pose hook on `_005`/`_006`,
+`MH_RemoveHook` + `MH_Uninitialize` at Cleanup) and applies a calibration offset (default 30° yaw,
+translation (0.4, 0, −0.25)) to every `GenericTracker`. Settings `driver_testhook`: `loadPriority`
+(default 9999 like the hyblocker fork), `pose_hook_delay_ms` (0: asks for `IVRServerDriverHost_006`
+itself in Init, like a driver loaded right after it; > 0: from RunFrame after that delay),
+`offset_yaw_deg`, `offset_x/_y/_z`, `log_path` (test mode: `data\testhook.log`).
+`steamvr-test.ps1 start -TestHook [-TestHookSettings '<json>']` registers it for the run (unregistered,
+config folder removed at stop like the others); TestLib `Restart-TestMode -TestHook -TestHookSettings @{...}`.
+
+Findings with it (SteamVR 2.x, test mode):
+
+- `loadPriority` from a driver's own `resources/settings/default.vrsettings` is honoured for drivers
+  registered with `vrpathreg` (testhook 20000 loaded before vrchatrecal 0, testhook −10 after it).
+- Cleanup runs in reverse load order (`vrchatrecal cleanup` before `testhook: cleanup` when testhook
+  loaded first), and SteamVR exits gracefully with both hooks installed in either order.
+
+Integration test `tests/integration/13_hook_order.ps1`: A) testhook loaded first → `order` outermost,
+`hooked_before` = `driver_testhook.dll`, warning, testhook's offset visible to apps; B) testhook loaded
+after vrchatrecal and hooking 6 s later → `innermost` via the RunFrame check, no warning, the `_005` and
+`IVRDriverInput_004` thunks not hooked.

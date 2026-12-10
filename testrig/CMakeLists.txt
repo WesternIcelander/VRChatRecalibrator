@@ -36,3 +36,26 @@ add_custom_target(testrig_package ALL
     DEPENDS driver_testrig ${VRCR_TESTRIG_PRESETS} ${VRCR_TESTRIG_INPUT} ${VRCR_TESTRIG_SETTINGS}
     COMMENT "Assembling ${VRCR_TESTRIG_DIR}"
     VERBATIM)
+
+# TEST ONLY: `testhook`, a stand-in for OpenVR Space Calibrator's driver that
+# hooks TrackedDevicePoseUpdated the same way (steps 9.1/9.2). Folder:
+#   build/testrig/testhook/{driver.vrdrivermanifest, bin/win64/driver_testhook.dll,
+#                          resources/settings/default.vrsettings}
+# Registered only by `scripts/steamvr-test.ps1 start -TestHook`.
+add_library(driver_testhook SHARED testhook/driver_testhook.cpp)
+target_link_libraries(driver_testhook PRIVATE vrcr_options openvr_headers minhook)
+set(VRCR_TESTHOOK_DIR "${CMAKE_BINARY_DIR}/testrig/testhook" CACHE INTERNAL "")
+add_custom_target(testhook_package ALL
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${VRCR_TESTHOOK_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${VRCR_TESTHOOK_DIR}/bin/win64" "${VRCR_TESTHOOK_DIR}/resources/settings"
+    COMMAND ${CMAKE_COMMAND} -E copy
+            "${CMAKE_CURRENT_SOURCE_DIR}/testhook/driver.vrdrivermanifest" "${VRCR_TESTHOOK_DIR}/"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:driver_testhook>" "${VRCR_TESTHOOK_DIR}/bin/win64/"
+    COMMAND ${CMAKE_COMMAND} -E copy
+            "${CMAKE_CURRENT_SOURCE_DIR}/testhook/resources/settings/default.vrsettings"
+            "${VRCR_TESTHOOK_DIR}/resources/settings/"
+    DEPENDS driver_testhook
+            "${CMAKE_CURRENT_SOURCE_DIR}/testhook/driver.vrdrivermanifest"
+            "${CMAKE_CURRENT_SOURCE_DIR}/testhook/resources/settings/default.vrsettings"
+    COMMENT "Assembling ${VRCR_TESTHOOK_DIR}"
+    VERBATIM)

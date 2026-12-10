@@ -13,7 +13,7 @@
 
 
 # --- A: components created before the hooks
-if ($global:VrcrTestrigSettings.Count -gt 0) { Restart-TestMode @{} }
+if ($global:VrcrTestrigSettings.Count -gt 0 -or $global:VrcrSessionExtra) { Restart-TestMode @{} }
 $start = Get-TestModeStart
 # Updates for the early components (handles we never saw created).
 Send-TestRig @('set_input testrig-left /input/trigger/value 0.1', 'set_input testrig-right /input/trigger/value 0.1',

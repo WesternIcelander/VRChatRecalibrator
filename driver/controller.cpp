@@ -219,6 +219,10 @@ ipc::Status Controller::BuildStatus(double now) const
     s.hooks.pose_hook = hs.poseHookActive;
     s.hooks.interface_version = hs.poseHookVersions.empty() ? std::string() : hs.poseHookVersions.front();
     s.hooks.error = hs.error;
+    s.hooks.order = hs.order;
+    s.hooks.hooked_before = hs.hookedBefore;
+    s.hooks.hooked_after = hs.hookedAfter;
+    s.hooks.warning = hs.warning;
 
     const trigger_watch::Status& ts = trigger_watch::Current();
     s.triggers.available = ts.available;
