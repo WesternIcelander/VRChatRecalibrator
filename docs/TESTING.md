@@ -275,3 +275,22 @@ fake `IVRDriverContext` / `IVRServerDriverHost` / `IVRProperties` / `IVRSettings
 `data_dir`) / `IVRDriverLog`, runs a `RunFrame` thread and a "device driver" thread that submits
 poses on another host object, and drives the driver with `ipc_cli --no-vr --floor ...`. It refuses
 to run if `\\.\pipe\VRChatRecalibrator` already exists (a real driver is loaded).
+
+## Recording (driver)
+
+`driver/recorder.*` (pure, unit-tested in `tests/unit/test_recorder.cpp`) + `controller.cpp`:
+`record` is refused unless the pose hook is active, a floor transform is known and a headset is
+connected with a valid pose. After the countdown, the averaging window starts: every device that
+is connected and tracked at that moment is registered, and every `RunFrame` adds one sample per
+device whose `pose_state` update counter changed (world pose via `WorldPoseFromDriverPose`,
+only `deviceIsConnected && poseIsValid` poses). At the end of the window (after one last
+collection) each device's samples are averaged (`AveragePoses`), frame S is built from the
+averaged headset (`FloorFrame(position, HeadingFromForward(rotation), rawToStanding)`), every
+device is stored as `Inverse(S) * average`, `headset_height` = averaged headset height above the
+floor, and the snapshot is saved atomically with the old one kept as `snapshot.prev.json`.
+Devices with fewer than 3 samples are skipped and logged
+(`recording: skipped <serial> (<n> samples): too few poses in the window`); no headset (or fewer
+than 3 headset samples) fails the recording (`RECORDING -> IDLE (recording failed: ...)`). A
+headset tilted more than 45° is logged as a warning. Success is logged as
+`recording: snapshot saved to <path>: N devices (...), headset height X m, ...`. Snapshot roles:
+`hmd`, `left_hand`, `right_hand` (controller role hint), empty for trackers.

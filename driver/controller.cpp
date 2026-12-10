@@ -7,6 +7,7 @@
 #include "device_map.h"
 #include "hooks.h"
 #include "log.h"
+#include "pose_math_driver.h"
 #include "pose_state.h"
 #include "version.h"
 
@@ -45,9 +46,16 @@ void Controller::Init(const std::filesystem::path& dataDir)
 
     StateMachineCallbacks cb;
     cb.log = [](const std::string& text) { VRCR_LOG("state: %s", text.c_str()); };
-    cb.on_record_window_end = [](std::string* error) {
-        if (error) *error = "recorder not implemented";
-        return false;
+    cb.can_record = [this](std::string* error) { return CanRecord(error); };
+    cb.on_record_countdown_start = [this](double) {
+        VRCR_LOG("recording: countdown %.1f s, then averaging %d ms", config_.record_countdown_seconds,
+                 config_.record_window_ms);
+    };
+    cb.on_record_window_start = [this](double) { StartRecordingWindow(); };
+    cb.on_record_window_end = [this](std::string* error) { return FinishRecording(error); };
+    cb.on_record_aborted = [this] {
+        recorder_.Abort();
+        VRCR_LOG("recording: aborted, samples dropped");
     };
     sm_ = std::make_unique<StateMachine>(std::move(cb), config_);
     sm_->SetHasSnapshot(hasSnapshot_);
@@ -92,7 +100,11 @@ void Controller::RunFrame()
     if (ipcRunning_) {
         ipc_.ProcessPending([this](const ipc::Request& r) { return HandleRequest(r); });
     }
+    if (recorder_.Collecting()) {
+        CollectRecordingSamples();
+    }
     sm_->Tick(Now());
+    sm_->SetHasSnapshot(hasSnapshot_);
 }
 
 ipc::Response Controller::HandleRequest(const ipc::Request& request)
@@ -219,6 +231,127 @@ ipc::Status Controller::BuildStatus(double now) const
         }
     }
     return s;
+}
+
+// --- Recording ------------------------------------------------------------
+
+namespace {
+RecorderDeviceMeta MetaFor(const device_map::DeviceInfo& d)
+{
+    RecorderDeviceMeta meta;
+    meta.serial = d.serial;
+    meta.device_class = d.deviceClass;
+    meta.role = RoleNameFor(d.deviceClass, d.role);
+    meta.model = d.model;
+    return meta;
+}
+} // namespace
+
+uint32_t Controller::FindHmdIndex(bool requireValid) const
+{
+    for (const auto& d : device_map::Devices()) {
+        if (d.deviceClass != vr::TrackedDeviceClass_HMD) {
+            continue;
+        }
+        if (!requireValid || (pose_state::IsConnected(d.index) && pose_state::IsValid(d.index))) {
+            return d.index;
+        }
+    }
+    return vr::k_unTrackedDeviceIndexInvalid;
+}
+
+bool Controller::CanRecord(std::string* error) const
+{
+    if (!hooks::PoseHookActive()) {
+        if (error) *error = "pose hook not active";
+        return false;
+    }
+    if (!floorKnown_) {
+        if (error) *error = "no floor transform (start SteamVR room setup / send floor first)";
+        return false;
+    }
+    if (FindHmdIndex(true) == vr::k_unTrackedDeviceIndexInvalid) {
+        if (error) *error = "no tracked headset";
+        return false;
+    }
+    return true;
+}
+
+void Controller::StartRecordingWindow()
+{
+    recorder_.Begin();
+    // Only poses submitted from now on count.
+    for (uint32_t i = 0; i < pose_state::kMaxDevices; ++i) {
+        recordLastUpdates_[i] = pose_state::UpdateCount(i);
+    }
+    // Devices tracked now are expected in the snapshot; if one then sends too
+    // few poses it is reported as skipped.
+    for (const auto& d : device_map::Devices()) {
+        if (pose_state::IsConnected(d.index) && pose_state::IsValid(d.index)) {
+            recorder_.AddDevice(MetaFor(d));
+        }
+    }
+}
+
+void Controller::CollectRecordingSamples()
+{
+    for (const auto& d : device_map::Devices()) {
+        if (d.index >= pose_state::kMaxDevices) {
+            continue;
+        }
+        pose_state::Sample sample;
+        if (!pose_state::Latest(d.index, sample) || sample.updates == recordLastUpdates_[d.index]) {
+            continue;
+        }
+        recordLastUpdates_[d.index] = sample.updates;
+        if (!sample.pose.deviceIsConnected || !sample.pose.poseIsValid) {
+            continue;
+        }
+        recorder_.AddSample(MetaFor(d), WorldPoseFromDriverPose(sample.pose));
+    }
+}
+
+bool Controller::FinishRecording(std::string* error)
+{
+    CollectRecordingSamples(); // poses that arrived since the last frame
+    if (!floorKnown_) {
+        recorder_.Abort();
+        if (error) *error = "no floor transform";
+        return false;
+    }
+    Recorder::Result result;
+    std::string err;
+    if (!recorder_.Finish(rawToStanding_, Recorder::kDefaultMinSamples, result, &err)) {
+        VRCR_LOG("recording failed: %s", err.c_str());
+        if (error) *error = err;
+        return false;
+    }
+    for (const auto& s : result.skipped) {
+        VRCR_LOG("recording: skipped %s: too few poses in the window", s.c_str());
+    }
+    if (result.hmd_looks_lying) {
+        VRCR_LOG("recording: warning: the headset is tilted more than 45 degrees; record standing upright");
+    }
+    std::string warning;
+    if (!SaveSnapshot(snapshotPath_, result.snapshot, &err, &warning)) {
+        VRCR_LOG("recording: saving %s failed: %s", PathText(snapshotPath_).c_str(), err.c_str());
+        if (error) *error = "could not save the snapshot: " + err;
+        return false;
+    }
+    if (!warning.empty()) {
+        VRCR_LOG("recording: %s", warning.c_str());
+    }
+    snapshot_ = std::move(result.snapshot);
+    hasSnapshot_ = true;
+    snapshotLoadError_.clear();
+    std::string list;
+    for (const auto& d : snapshot_.devices) {
+        list += (list.empty() ? "" : ", ") + d.serial;
+    }
+    VRCR_LOG("recording: snapshot saved to %s: %zu devices (%s), headset height %.3f m, %d headset samples",
+             PathText(snapshotPath_).c_str(), snapshot_.devices.size(), list.c_str(), snapshot_.headset_height,
+             result.hmd_samples);
+    return true;
 }
 
 } // namespace vrcr

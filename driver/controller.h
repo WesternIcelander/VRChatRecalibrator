@@ -9,12 +9,14 @@
 
 #include <filesystem>
 #include <memory>
+#include <cstdint>
 #include <string>
 
 #include "config.h"
 #include "ipc_protocol.h"
 #include "ipc_server.h"
 #include "pose_math.h"
+#include "recorder.h"
 #include "snapshot.h"
 #include "state_machine.h"
 
@@ -36,6 +38,14 @@ private:
     ipc::Status BuildStatus(double now) const;
     void LoadSnapshotFile();
 
+    // Recording (6.2)
+    bool CanRecord(std::string* error) const;
+    void StartRecordingWindow();
+    void CollectRecordingSamples();
+    bool FinishRecording(std::string* error);
+    // Index of the connected headset with a valid pose, or k_unTrackedDeviceIndexInvalid.
+    uint32_t FindHmdIndex(bool requireValid) const;
+
     std::filesystem::path dataDir_;
     std::filesystem::path configPath_;
     std::filesystem::path snapshotPath_;
@@ -47,6 +57,9 @@ private:
 
     bool floorKnown_ = false;
     Pose rawToStanding_; // raw -> standing, from the app (ipc floor)
+
+    Recorder recorder_;
+    uint64_t recordLastUpdates_[64] = {}; // pose_state update counters already sampled
 
     std::unique_ptr<StateMachine> sm_;
     ipc::IpcServer ipc_;
