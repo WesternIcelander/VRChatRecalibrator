@@ -10,7 +10,9 @@ add_library(vrcr_common STATIC
     snapshot.h
     snapshot.cpp
     ipc_protocol.h
-    ipc_protocol.cpp)
+    ipc_protocol.cpp
+    chaperone.h
+    chaperone.cpp)
 target_include_directories(vrcr_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 # openvr_headers: only for pose_math_driver.h (header-only DriverPose_t adapter).
 target_link_libraries(vrcr_common

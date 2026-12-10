@@ -6,8 +6,11 @@
 // dashboard overlay "vrchatrecal.dashboard" with thumbnail and mouse input,
 // ImGui rendered into a D3D11 texture (30 Hz while visible, 1 Hz otherwise).
 // Dashboard open/close is reported to the driver (ARMED -> ACTIVE happens when
-// it closes); the floor transform is sent on (re)connect, on chaperone changes
-// and before record/arm. Exits on VREvent_Quit and when the driver's status
+// it closes); the floor transform is sent on (re)connect, on chaperone changes,
+// before record/arm and whenever it changed (checked at ~4 Hz: space drag in
+// OpenVR Advanced Settings moves the standing zero without an event), with the
+// play-space offset against the saved chaperone (9.6). Exits on VREvent_Quit
+// and when the driver's status
 // says overlay_should_quit.
 //
 // Offline mode (--render-png): see options.h and offline.cpp.
@@ -22,14 +25,18 @@
 
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <cstring>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "chaperone_vr.h"
 #include "config.h"
 #include "driver_link.h"
 #include "input.h"
@@ -173,6 +180,7 @@ private:
     bool CreateOverlay();
     void PollEvents();
     void SendFloor(const char* why);
+    void CheckFloor();
     void ReportDashboard(bool open);
     void HandleActions(const std::vector<UiAction>& actions);
     void RenderFrame(float dt);
@@ -190,6 +198,11 @@ private:
     std::map<std::string, std::string> trackerRoles_;
     Clock::time_point lastPng_{};
     bool clicksStarted_ = false;
+    std::array<double, 12> lastFloor_{};
+    std::optional<double> lastOffset_;
+    bool floorSent_ = false;
+    Clock::time_point lastFloorCheck_{};
+    Clock::time_point lastOffsetRead_{};
 };
 
 bool VrApp::CreateOverlay()
@@ -221,8 +234,42 @@ void VrApp::SendFloor(const char* why)
     ipc::Request r;
     r.command = ipc::Command::Floor;
     r.raw_to_standing = FloorTransform();
+    r.play_space_offset = chaperone::ReadPlaySpaceOffset(r.raw_to_standing);
+    lastOffsetRead_ = Clock::now();
+    lastFloor_ = r.raw_to_standing;
+    lastOffset_ = r.play_space_offset;
+    floorSent_ = true;
     link_.Post(r);
-    Log(std::string("floor sent (") + why + ")");
+    char off[64] = "unknown";
+    if (r.play_space_offset)
+        std::snprintf(off, sizeof off, "%+.3f m", *r.play_space_offset);
+    Log(std::string("floor sent (") + why + "), standing y " + std::to_string(r.raw_to_standing[7]) +
+        ", play space offset " + off);
+}
+
+// Status-poll rate (~4 Hz): resend the floor when the transform changed (a
+// space drag doesn't always come with a chaperone event) or the play-space
+// offset changed; the offset (saved chaperone export) is re-read once a second.
+void VrApp::CheckFloor()
+{
+    const Clock::time_point now = Clock::now();
+    if (!floorSent_ || now - lastFloorCheck_ < std::chrono::milliseconds(250))
+        return;
+    lastFloorCheck_ = now;
+    const std::array<double, 12> floor = FloorTransform();
+    bool changed = false;
+    for (std::size_t i = 0; i < floor.size(); ++i)
+        changed = changed || std::abs(floor[i] - lastFloor_[i]) > 1e-4;
+    if (changed) {
+        SendFloor("changed");
+        return;
+    }
+    if (now - lastOffsetRead_ >= std::chrono::seconds(1)) {
+        lastOffsetRead_ = now;
+        const std::optional<double> off = chaperone::ReadPlaySpaceOffset(floor);
+        if (off.has_value() != lastOffset_.has_value() || (off && std::abs(*off - *lastOffset_) > 0.005))
+            SendFloor("play space offset changed");
+    }
 }
 
 void VrApp::ReportDashboard(bool open)
@@ -258,9 +305,14 @@ void VrApp::PollEvents()
         case vr::VREvent_ChaperoneSettingsHaveChanged:
         case vr::VREvent_ChaperoneFlushCache:
         case vr::VREvent_ChaperoneRoomSetupCommitted:
-        case vr::VREvent_SeatedZeroPoseReset:
-            SendFloor("chaperone changed");
+        case vr::VREvent_SeatedZeroPoseReset: {
+            const std::string name = vr::VRSystem()->GetEventTypeNameFromEnum(static_cast<vr::EVREventType>(e.eventType));
+            if (opts_.ignore_chaperone_events)
+                Log("ignored " + name);
+            else
+                SendFloor(name.c_str());
             break;
+        }
         default:
             break;
         }
@@ -369,6 +421,8 @@ int VrApp::Run()
             Log("driver asked the overlay to quit");
             break;
         }
+        if (ls.connected)
+            CheckFloor();
         // Events can be missed (e.g. while starting): compare with the real state.
         ReportDashboard(vr::VROverlay()->IsDashboardVisible());
 
@@ -468,6 +522,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
         const bool hasValue = i + 1 < args.size();
         if (a == "--log" && hasValue) {
             opts.log_path = args[++i];
+        } else if (a == "--ignore-chaperone-events") {
+            opts.ignore_chaperone_events = true;
         } else if (a == "--test-image") {
             opts.test_image = true;
         } else if (a == "--dump-png" && hasValue) {

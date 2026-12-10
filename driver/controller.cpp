@@ -2,8 +2,11 @@
 
 #include <openvr_driver.h>
 
+#include <cmath>
+#include <cstdio>
 #include <exception>
 
+#include "chaperone.h"
 #include "device_map.h"
 #include "hooks.h"
 #include "log.h"
@@ -156,6 +159,8 @@ ipc::Response Controller::HandleRequest(const ipc::Request& request)
         apply(sm_->Cancel(now, "user"));
         break;
     case ipc::Command::Record:
+        if (!floorWarning_.empty() && sm_->State() == DriverState::Idle)
+            VRCR_LOG("record: %s", floorWarning_.c_str());
         apply(sm_->Record(now));
         break;
     case ipc::Command::Activate:
@@ -169,15 +174,9 @@ ipc::Response Controller::HandleRequest(const ipc::Request& request)
     case ipc::Command::Dashboard:
         sm_->DashboardChanged(now, request.dashboard_open);
         break;
-    case ipc::Command::Floor: {
-        rawToStanding_ = PoseFromRowMajor34(std::span<const double, 12>(request.raw_to_standing));
-        if (!floorKnown_) {
-            const Vec3 o = TransformPoint(Inverse(rawToStanding_), {});
-            VRCR_LOG("floor transform received: standing origin at raw (%.3f, %.3f, %.3f)", o.x, o.y, o.z);
-        }
-        floorKnown_ = true;
+    case ipc::Command::Floor:
+        ApplyFloor(request);
         break;
-    }
     case ipc::Command::SetConfig: {
         Config updated = config_;
         std::string err;
@@ -204,6 +203,55 @@ ipc::Response Controller::HandleRequest(const ipc::Request& request)
     return resp;
 }
 
+// Floor transform from the overlay / ipc_cli: sent on connect, before arm /
+// record, on chaperone events and whenever it changed (overlay status poll,
+// ~4 Hz; space drag in OpenVR Advanced Settings changes it without an event).
+// While replaying, the new transform is applied at once (9.6): the replayed
+// poses keep their recorded height above the new floor and follow it; the
+// heading (raw space) and the held anchor stay latched.
+void Controller::ApplyFloor(const ipc::Request& request)
+{
+    const Pose next = PoseFromRowMajor34(std::span<const double, 12>(request.raw_to_standing));
+    const auto differs = [](const Pose& a, const Pose& b) {
+        constexpr double eps = 1e-5;
+        return std::abs(a.position.x - b.position.x) > eps || std::abs(a.position.y - b.position.y) > eps ||
+               std::abs(a.position.z - b.position.z) > eps || std::abs(a.rotation.w - b.rotation.w) > eps ||
+               std::abs(a.rotation.x - b.rotation.x) > eps || std::abs(a.rotation.y - b.rotation.y) > eps ||
+               std::abs(a.rotation.z - b.rotation.z) > eps;
+    };
+    const bool first = !floorKnown_;
+    const bool changed = first || differs(next, rawToStanding_);
+    const Vec3 o = TransformPoint(Inverse(next), {});
+    if (first) {
+        VRCR_LOG("floor transform received: standing origin at raw (%.3f, %.3f, %.3f)", o.x, o.y, o.z);
+    } else if (changed) {
+        const Vec3 was = TransformPoint(Inverse(rawToStanding_), {});
+        VRCR_LOG("floor transform changed: standing origin at raw (%.3f, %.3f, %.3f), was (%.3f, %.3f, %.3f)", o.x,
+                 o.y, o.z, was.x, was.y, was.z);
+    }
+    rawToStanding_ = next;
+    floorKnown_ = true;
+    if (changed && !first && replay::IsActive()) {
+        PublishReplay(true);
+        VRCR_LOG("replay: floor changed during ACTIVE, replayed poses follow the new floor");
+    }
+
+    playSpaceOffset_ = request.play_space_offset;
+    std::string warning;
+    if (playSpaceOffset_ && std::abs(*playSpaceOffset_) > chaperone::kOffsetWarnMetres) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf,
+                      "play space is offset %+.2f m vertically from the saved chaperone (space drag?): reset it "
+                      "before recording",
+                      *playSpaceOffset_);
+        warning = buf;
+    }
+    if (warning != floorWarning_) {
+        VRCR_LOG("floor: %s", warning.empty() ? "play space offset cleared" : warning.c_str());
+        floorWarning_ = std::move(warning);
+    }
+}
+
 ipc::Status Controller::BuildStatus(double now) const
 {
     ipc::Status s;
@@ -214,6 +262,8 @@ ipc::Status Controller::BuildStatus(double now) const
     s.last_message = sm_->LastMessage();
     s.dashboard_open = sm_->DashboardOpen();
     s.floor_known = floorKnown_;
+    s.play_space_offset = playSpaceOffset_;
+    s.floor_warning = floorWarning_;
     s.config = config_;
 
     const hooks::Status hs = hooks::GetStatus();

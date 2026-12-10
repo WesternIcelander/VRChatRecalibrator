@@ -36,6 +36,7 @@
 #include <string>
 #include <vector>
 
+#include "chaperone_vr.h"
 #include "config.h"
 #include "ipc_client.h"
 #include "ipc_protocol.h"
@@ -94,8 +95,9 @@ std::wstring Widen(const std::string& s)
     return w;
 }
 
-// Reads the raw-to-standing transform from the running SteamVR.
-std::optional<std::array<double, 12>> ReadFloorFromVr(std::string& error)
+// Reads the raw-to-standing transform (and the play-space offset, 9.6) from
+// the running SteamVR.
+std::optional<std::array<double, 12>> ReadFloorFromVr(std::string& error, std::optional<double>* playSpaceOffset)
 {
     vr::EVRInitError err = vr::VRInitError_None;
     vr::IVRSystem* sys = vr::VR_Init(&err, vr::VRApplication_Background);
@@ -103,14 +105,9 @@ std::optional<std::array<double, 12>> ReadFloorFromVr(std::string& error)
         error = std::string("VR_Init failed: ") + vr::VR_GetVRInitErrorAsEnglishDescription(err);
         return std::nullopt;
     }
-    const vr::HmdMatrix34_t m = sys->GetRawZeroPoseToStandingAbsoluteTrackingPose();
+    const std::array<double, 12> a = vrcr::chaperone::ReadRawToStanding();
+    *playSpaceOffset = vrcr::chaperone::ReadPlaySpaceOffset(a);
     vr::VR_Shutdown();
-    std::array<double, 12> a{};
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            a[static_cast<std::size_t>(r * 4 + c)] = m.m[r][c];
-        }
-    }
     return a;
 }
 
@@ -169,6 +166,10 @@ void PrintStatus(const Status& s)
         s.debug_commands ? "on" : "off");
     std::printf("dashboard:     %s\n", s.dashboard_open ? "open" : "closed");
     std::printf("floor:         %s\n", s.floor_known ? "known" : "unknown (no floor transform received)");
+    if (s.play_space_offset)
+        std::printf("play space:    %+.3f m vertical offset vs the saved chaperone\n", *s.play_space_offset);
+    if (!s.floor_warning.empty())
+        std::printf("WARNING:       %s\n", s.floor_warning.c_str());
     if (s.hooks.pose_hook) {
         std::printf("pose hook:     ok (%s)\n", s.hooks.interface_version.c_str());
     } else {
@@ -299,9 +300,10 @@ public:
 
         if (sendFloor || floorOnly) {
             std::optional<std::array<double, 12>> floor = floor_override_;
+            std::optional<double> offset;
             if (!floor && !no_vr_) {
                 std::string err;
-                floor = ReadFloorFromVr(err);
+                floor = ReadFloorFromVr(err, &offset);
                 if (!floor) {
                     std::fprintf(stderr, "warning: no floor transform from SteamVR: %s\n", err.c_str());
                 }
@@ -310,6 +312,7 @@ public:
                 Request f;
                 f.command = Command::Floor;
                 f.raw_to_standing = *floor;
+                f.play_space_offset = offset;
                 Response fr;
                 std::string err;
                 if (!client_.Send(f, fr, &err)) {

@@ -4,6 +4,8 @@
 //   vrprobe [devices] [--wait SERIAL[,SERIAL...]] [--timeout SECONDS] [--out FILE]
 //   vrprobe show-dashboard KEY [--timeout SECONDS] [--out FILE]
 //   vrprobe overlay KEY [--png FILE] [--timeout SECONDS] [--out FILE]
+//   vrprobe chaperone [--out FILE]
+//   vrprobe space-drag [--dx M] [--dy M] [--dz M] [--hold SECONDS] [--out FILE]
 //
 //   devices      (default) device list + poses
 //   show-dashboard KEY
@@ -11,6 +13,13 @@
 //                and wait (up to --timeout, at least 3 s) until it is the active
 //                dashboard overlay
 //   overlay KEY  overlay state; --png saves its image (GetOverlayImageData, RGBA) as PNG
+//   chaperone    raw_to_standing apps see now, live seated zero, calibration state,
+//                ExportLiveToBuffer (the saved chaperone: a working-set preview does not
+//                change it) and "play_space_offset" (chaperone::PlaySpaceVerticalOffset)
+//   space-drag   moves the standing zero by (dx, dy, dz) metres in raw space the way OpenVR
+//                Advanced Settings' space drag does (working copy + ShowWorkingSetPreview,
+//                nothing committed or saved), prints before/after, holds it for --hold
+//                seconds (the preview ends with the process), then reverts
 //   --wait       wait until these serials are connected with a valid pose
 //                ("testrig" = all eleven testrig devices)
 //   --timeout    seconds to retry VR_Init (vrserver starting up) and to wait
@@ -48,12 +57,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "chaperone_vr.h"
 #include "png_writer.h"
 #include "version.h"
 
@@ -226,7 +237,9 @@ void Usage()
                  "usage: vrprobe [devices] [--wait SERIAL[,SERIAL...]|testrig] "
                  "[--timeout SECONDS] [--out FILE]\n"
                  "       vrprobe show-dashboard KEY [--timeout SECONDS] [--out FILE]\n"
-                 "       vrprobe overlay KEY [--png FILE] [--timeout SECONDS] [--out FILE]\n",
+                 "       vrprobe overlay KEY [--png FILE] [--timeout SECONDS] [--out FILE]\n"
+                 "       vrprobe chaperone [--out FILE]\n"
+                 "       vrprobe space-drag [--dx M] [--dy M] [--dz M] [--hold SECONDS] [--out FILE]\n",
                  vrcr::Version());
 }
 
@@ -295,6 +308,72 @@ json SaveOverlayImage(vr::VROverlayHandle_t handle, const std::string& pngPath, 
     return j;
 }
 
+
+// --- chaperone commands (9.6) ---
+
+// raw_to_standing apps get now, the live seated zero, calibration state, the
+// saved chaperone and the play-space offset. Leaves the working copy alone (a
+// RevertWorkingCopy here could end another app's preview).
+json ChaperoneState()
+{
+    json j;
+    j["raw_to_standing"] = MatrixJson(vr::VRSystem()->GetRawZeroPoseToStandingAbsoluteTrackingPose());
+    vr::IVRChaperoneSetup* cs = vr::VRChaperoneSetup();
+    vr::HmdMatrix34_t m{};
+    j["live_seated_zero_to_raw"] = cs->GetLiveSeatedZeroPoseToRawTrackingPose(&m) ? MatrixJson(m) : json(nullptr);
+    j["calibration_state"] = static_cast<int>(vr::VRChaperone()->GetCalibrationState());
+    const std::string saved = vrcr::chaperone::ExportSavedChaperone();
+    const json live = json::parse(saved, nullptr, false);
+    j["live_export"] = live.is_discarded() ? json(saved) : live;
+    const std::optional<double> off = vrcr::chaperone::ReadPlaySpaceOffset(vrcr::chaperone::ReadRawToStanding());
+    j["play_space_offset"] = off ? json(*off) : json(nullptr);
+    return j;
+}
+
+// Moves the standing zero like OpenVR Advanced Settings' space drag / offsets:
+// working copy standing zero + (dx, dy, dz) in raw space, then
+// ShowWorkingSetPreview (the live, uncommitted way ASettings applies it;
+// nothing is written to chaperone_info.vrchap). Writes the JSON, holds the
+// preview for `hold` seconds (the preview ends when this process exits), then
+// HideWorkingSetPreview + RevertWorkingCopy.
+json SpaceDrag(double dx, double dy, double dz, double hold, const std::string& outPath)
+{
+    vr::IVRChaperoneSetup* cs = vr::VRChaperoneSetup();
+    json j = {{"ok", false}, {"error", ""}};
+    j["before"] = ChaperoneState();
+    cs->RevertWorkingCopy();
+    vr::HmdMatrix34_t m{};
+    if (!cs->GetWorkingStandingZeroPoseToRawTrackingPose(&m)) {
+        j["error"] = "GetWorkingStandingZeroPoseToRawTrackingPose failed";
+        return j;
+    }
+    m.m[0][3] += static_cast<float>(dx);
+    m.m[1][3] += static_cast<float>(dy);
+    m.m[2][3] += static_cast<float>(dz);
+    cs->SetWorkingStandingZeroPoseToRawTrackingPose(&m);
+    cs->ShowWorkingSetPreview();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    j["after"] = {{"raw_to_standing", MatrixJson(vr::VRSystem()->GetRawZeroPoseToStandingAbsoluteTrackingPose())}};
+    j["ok"] = true;
+    j["hold_seconds"] = hold;
+    Emit(j, outPath);
+    std::fflush(stdout);
+    const auto until = Clock::now() + std::chrono::milliseconds(static_cast<long long>(hold * 1000));
+    while (Clock::now() < until) {
+        vr::VREvent_t e{};
+        while (vr::VRSystem()->PollNextEvent(&e, sizeof e)) {
+            if (e.eventType == vr::VREvent_Quit) {
+                vr::VRSystem()->AcknowledgeQuit_Exiting();
+                return j;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    cs->HideWorkingSetPreview();
+    cs->RevertWorkingCopy();
+    j["ended"] = true;
+    return j;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -305,10 +384,21 @@ int main(int argc, char** argv)
     std::string command = "devices";
     std::string overlayKey;
     std::string pngPath;
+    double dragX = 0, dragY = 0, dragZ = 0, hold = 0;
 
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "devices") {
+        } else if (a == "chaperone" || a == "space-drag") {
+            command = a;
+        } else if (a == "--dx" && i + 1 < argc) {
+            dragX = std::atof(argv[++i]);
+        } else if (a == "--dy" && i + 1 < argc) {
+            dragY = std::atof(argv[++i]);
+        } else if (a == "--dz" && i + 1 < argc) {
+            dragZ = std::atof(argv[++i]);
+        } else if (a == "--hold" && i + 1 < argc) {
+            hold = std::atof(argv[++i]);
         } else if ((a == "show-dashboard" || a == "overlay") && i + 1 < argc) {
             command = a;
             overlayKey = argv[++i];
@@ -367,6 +457,22 @@ int main(int argc, char** argv)
                   {"init_error", static_cast<int>(err)}},
                  outPath);
             return 2;
+        }
+        if (command == "chaperone" || command == "space-drag") {
+            json cj;
+            if (command == "chaperone") {
+                cj = ChaperoneState();
+                cj["ok"] = true;
+                cj["error"] = "";
+                Emit(cj, outPath);
+            } else {
+                cj = SpaceDrag(dragX, dragY, dragZ, hold, outPath);
+                if (!cj["ok"].get<bool>()) {
+                    Emit(cj, outPath);
+                }
+            }
+            vr::VR_Shutdown();
+            return cj["ok"].get<bool>() ? 0 : 4;
         }
         vr::VROverlayHandle_t handle = vr::k_ulOverlayHandleInvalid;
         json j;

@@ -167,6 +167,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 - [x] **9.3** Failure handling: every detour body inside `try/catch(...)` falling through to the original; no allocations in the detour when idle. Integration test: simulated hook failures (wrong version string, forced `MH_CreateHook` failure via a debug setting) leave vrserver running and status reports "hooks unavailable".
 - [x] **9.4** Measure pass-through overhead over 10 s idle (target well under 1 µs per call) and log it.
 - [x] **9.5** Edge-case integration tests: elbow trackers removed (others still replayed), extra device not in snapshot (passes through), HMD loses tracking during ACTIVE (last anchor held), `arm` without snapshot (refused), SteamVR standby during ACTIVE (cancels).
+- [x] **9.6** Space drag (OpenVR Advanced Settings moves the play space through the chaperone: `IVRChaperoneSetup` working copy + preview, so raw→standing changes at runtime): the overlay checks `GetRawZeroPoseToStandingAbsoluteTrackingPose` at ~4 Hz and resends `floor` when it changed (besides the chaperone events); the driver applies a new floor during ACTIVE at once (height follows, heading latched); recording warns in the overlay and status when the live standing zero is vertically offset from the saved chaperone ("play space is offset (space drag?): reset it before recording"); `vrprobe space-drag` (uncommitted preview like ASettings) and integration test `17_space_drag`.
 
 ### Phase 10 — 👤 Checkpoint A: real hardware (~15 min, all steps in one sitting)
 
@@ -175,7 +176,7 @@ Purpose: catch real-hardware surprises (SlimeVR update pattern, real controller 
 - [ ] **10.1** Claude: install the current build with `vrpathreg`, check `activateMultipleDrivers`, start SteamVR in normal mode; check from the logs that all real devices (HMD, controllers, SlimeVR trackers) are seen and that trigger detection is available for the real controllers. Also check that vrchatrecal (`loadPriority` 10000, step 9.2) is loaded first in `vrserver.txt` without affecting HMD selection, and `hooks: pose hook order` in `driver.log`.
 - [ ] **10.2** 👤 Wear everything incl. elbow trackers; confirm tracking feels unchanged while idle.
 - [ ] **10.3** 👤 Stand in a T-pose; Claude runs `ipc_cli record` (countdown) and checks `snapshot.json` (all serials, sane height and arm span).
-- [ ] **10.4** 👤 Sit or lie down; Claude runs `ipc_cli activate` (debug build, timer mode 20 s); confirm in the SteamVR mirror / VRChat mirror that the T-pose appears at standing height under the head and real tracking returns.
+- [ ] **10.4** 👤 Sit or lie down; Claude runs `ipc_cli activate` (debug build, timer mode 20 s); confirm in the SteamVR mirror / VRChat mirror that the T-pose appears at standing height under the head and real tracking returns. Then once more after a vertical space drag in OpenVR Advanced Settings (step 9.6): the T-pose must stand on the dragged floor (at the recorded height above it), and the overlay / `ipc_cli status` must warn that the play space is offset.
 - [ ] **10.5** 👤 Same as 10.4 with trigger mode: release, then pull both triggers; confirm it ends and the log shows the correct left/right values.
 - [ ] **10.6** Claude: write findings to `docs/TESTING.md`; adjust the plan if anything failed.
 

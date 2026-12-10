@@ -9,6 +9,8 @@
 //                         folder is the driver's driver_vrchatrecal.data_dir
 //                         setting, else %APPDATA%\VRChatRecalibrator)
 //   --test-image          show the static test image (step 11.2) instead of the UI
+//   --ignore-chaperone-events  tests (9.6): don't send the floor on chaperone events,
+//                         so only the ~4 Hz change check does (space drag without an event)
 //   --dump-png FILE       write the overlay texture to FILE after rendering
 //                         (at most once per second)
 //   --test-click X,Y|ID   debug builds only, repeatable: click at texture pixel
@@ -42,6 +44,7 @@ namespace vrcr::overlay {
 struct Options {
     std::string log_path;
     bool test_image = false;
+    bool ignore_chaperone_events = false;
     std::string dump_png;
     std::vector<std::string> test_clicks;
 

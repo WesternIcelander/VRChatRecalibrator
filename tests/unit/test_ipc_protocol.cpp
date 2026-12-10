@@ -41,6 +41,8 @@ Status SampleStatus()
     s.last_message = "ARMED -> ACTIVE (dashboard closed)";
     s.dashboard_open = false;
     s.floor_known = true;
+    s.play_space_offset = 0.25;
+    s.floor_warning = "play space is offset";
     s.snapshot.exists = true;
     s.snapshot.recorded_at = "2026-12-10T21:04:05Z";
     s.snapshot.headset_height = 1.72;
@@ -121,6 +123,10 @@ TEST_CASE("every request round-trips")
     floor.command = Command::Floor;
     floor.raw_to_standing = {1, 0, 0, 0.5, 0, 1, 0, -1.25, 0, 0, 1, 3e-7, };
     CHECK(RoundTrip(floor) == floor);
+    floor.play_space_offset = -0.3;
+    CHECK(RoundTrip(floor) == floor);
+    CHECK(ParseError(R"({"cmd":"floor","raw_to_standing":[1,0,0,0,0,1,0,0,0,0,1,0],"play_space_offset":"x"})") ==
+          "play_space_offset: expected a finite number or null");
 }
 
 TEST_CASE("request wire format matches the documented shape")

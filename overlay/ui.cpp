@@ -609,6 +609,8 @@ void Ui::DrawMainButtons(const ipc::Status* st, float y, float h, std::vector<Ui
     std::string recSub;
     if (confirming)
         recSub = "click again to overwrite the saved pose";
+    else if (st && !st->floor_warning.empty())
+        recSub = "play space is offset: reset it first";
     else if (st)
         recSub = Fmt("%d s countdown, then hold still", CeilSeconds(st->config.record_countdown_seconds));
     if (Button("record", confirming ? "Overwrite?" : "Record T-pose", ImVec2(kMargin + 2 * (w + gap), y), ImVec2(w, h),
@@ -814,7 +816,10 @@ void Ui::DrawHealth(const ipc::Status* st, ImVec2 pos, ImVec2 size)
         detail(st->hooks.error, Lighten(col::Red, 0.3f), 1);
     }
 
-    if (st->floor_known)
+    if (st->floor_known && !st->floor_warning.empty()) {
+        row("Floor", Mark::Warn, "play space offset (space drag?)", col::Amber);
+        detail(st->floor_warning, col::Amber, 2);
+    } else if (st->floor_known)
         row("Floor", Mark::Ok, "known", col::Text);
     else
         row("Floor", Mark::Warn, "not received yet", col::Amber);

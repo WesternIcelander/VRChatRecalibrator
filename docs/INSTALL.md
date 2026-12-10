@@ -29,3 +29,16 @@ driver_01spacecalibrator.dll ... give driver_vrchatrecal a higher loadPriority")
 (`%APPDATA%\VRChatRecalibrator\driver.log`) has a `hooks: pose hook order: outermost` line. In that
 case check `steamvr.vrsettings` for a `loadPriority` override of either driver. `hooks: pose hook order:
 innermost` (another hook runs before ours) or `only` (no other hook) are fine.
+
+## OpenVR Advanced Settings: space drag / play space offsets
+
+Space drag (and the offset sliders) in OpenVR Advanced Settings move the whole play space by moving
+SteamVR's standing zero; it isn't saved to your chaperone. vrchatrecal follows it:
+
+- **During fake mode** a drag is applied at once: the T-pose stays at its recorded height above the
+  (moved) floor, under your head; its facing direction doesn't change.
+- **Recording** should be done with the play space where Room Setup put it. If the floor is moved up
+  or down by more than 2 cm against your saved chaperone, the dashboard page shows "Floor: play space
+  offset (space drag?)" with the amount, the Record T-pose button says "play space is offset: reset it
+  first", and `ipc_cli status` prints a WARNING line. Reset the offsets in OpenVR Advanced Settings
+  (Play space → Reset) before recording, otherwise the recorded heights are off by that amount.

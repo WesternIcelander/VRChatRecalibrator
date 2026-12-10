@@ -67,7 +67,7 @@ function Wait-OverlayLog($Overlay, [string]$Pattern, [double]$TimeoutSeconds = 2
 # (Show-OverlayDashboard). Waits until the overlay is connected to the driver (or, with
 # -TestImage, has set its texture). Returns @{ Process; Log; DumpPng }.
 function Start-Overlay {
-    param([string[]]$Clicks = @(), [switch]$TestImage, [switch]$NoWait)
+    param([string[]]$Clicks = @(), [switch]$TestImage, [switch]$NoWait, [string[]]$Extra = @())
     $script:OverlayStarts++
     $dir = Get-OverlayImageDir
     $log = Join-Path $dir ("overlay-{0:D2}.log" -f $script:OverlayStarts)
@@ -75,6 +75,7 @@ function Start-Overlay {
     Remove-Item -Force -ErrorAction SilentlyContinue $log, $dump
     $argList = @('--log', "`"$log`"", '--dump-png', "`"$dump`"")
     if ($TestImage) { $argList += '--test-image' }
+    $argList += $Extra
     foreach ($c in $Clicks) { $argList += @('--test-click', $c) }
     $p = Start-Process -FilePath (Get-OverlayExePath) -ArgumentList $argList -PassThru
     $null = $p.Handle # keeps ExitCode available after exit

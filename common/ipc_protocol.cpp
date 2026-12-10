@@ -266,6 +266,8 @@ json RequestToJson(const Request& r)
         break;
     case Command::Floor:
         j["raw_to_standing"] = r.raw_to_standing;
+        if (r.play_space_offset)
+            j["play_space_offset"] = *r.play_space_offset;
         break;
     default:
         break;
@@ -333,6 +335,7 @@ bool RequestFromJson(const json& j, Request& out, std::string* error)
             }
             r.raw_to_standing[i] = v.get<double>();
         }
+        f.OptNumber("play_space_offset", r.play_space_offset);
         break;
     }
     default:
@@ -385,6 +388,8 @@ json StatusToJson(const Status& s)
         {"last_message", s.last_message},
         {"dashboard_open", s.dashboard_open},
         {"floor_known", s.floor_known},
+        {"play_space_offset", OptionalNumber(s.play_space_offset)},
+        {"floor_warning", s.floor_warning},
         {"snapshot",
          {
              {"exists", s.snapshot.exists},
@@ -439,6 +444,8 @@ bool StatusFromJson(const json& j, Status& out, std::string* error)
     f.Str("last_message", s.last_message);
     f.Bool("dashboard_open", s.dashboard_open);
     f.Bool("floor_known", s.floor_known);
+    f.OptNumber("play_space_offset", s.play_space_offset);
+    f.Str("floor_warning", s.floor_warning);
 
     if (const json* snap = SubObject(f, "snapshot"); snap && f.Ok()) {
         Fields g(*snap, "status.snapshot", err);

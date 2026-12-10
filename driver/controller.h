@@ -59,6 +59,7 @@ private:
     void LeaveActive(TransitionCause cause);
     // Publishes the replay table for the current serial -> index mapping.
     void PublishReplay(bool keepHeldAnchor);
+    void ApplyFloor(const ipc::Request& request);
     // Snapshot devices currently known to device_map: index per device.
     std::vector<uint32_t> MappedSnapshotIndices() const;
     // 7.2: re-submits replayed poses of devices that haven't sent a pose
@@ -87,6 +88,9 @@ private:
 
     bool floorKnown_ = false;
     Pose rawToStanding_; // raw -> standing, from the app (ipc floor)
+    std::optional<double> playSpaceOffset_; // overlay: vertical offset vs the saved chaperone (9.6)
+    std::string floorWarning_;
+    double lastFloorLog_ = -1e9;
 
     Recorder recorder_;
     uint64_t recordLastUpdates_[64] = {}; // pose_state update counters already sampled

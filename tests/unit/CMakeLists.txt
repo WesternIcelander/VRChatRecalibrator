@@ -9,6 +9,7 @@ add_executable(unit_tests
     test_config.cpp
     test_snapshot.cpp
     test_ipc_protocol.cpp
+    test_chaperone.cpp
     test_state_machine.cpp
     test_ipc_server.cpp
     test_recorder.cpp

@@ -15,9 +15,13 @@
 //   {"cmd":"record"}                    IDLE -> RECORDING (countdown + window)
 //   {"cmd":"set_config","config":{...}} partial config (keys as config.json)
 //   {"cmd":"dashboard","open":true}     dashboard opened / closed (overlay)
-//   {"cmd":"floor","raw_to_standing":[12 numbers]}
+//   {"cmd":"floor","raw_to_standing":[12 numbers],"play_space_offset":<m or null>}
 //                                       HmdMatrix34_t, row-major 3x4, from
 //                                       GetRawZeroPoseToStandingAbsoluteTrackingPose
+//                                       play_space_offset (optional): vertical offset of the
+//                                       live standing space vs the saved chaperone (space
+//                                       drag, chaperone::PlaySpaceVerticalOffset), null/absent
+//                                       = unknown
 //   {"cmd":"activate"}                  debug builds only: straight to ACTIVE
 //
 // Response to every request:
@@ -82,6 +86,7 @@ struct Request {
     nlohmann::json config = nlohmann::json::object(); // SetConfig: partial config object
     bool dashboard_open = false;           // Dashboard
     std::array<double, 12> raw_to_standing{}; // Floor: row-major 3x4
+    std::optional<double> play_space_offset;  // Floor: metres, see chaperone.h (nullopt = unknown)
 
     bool operator==(const Request&) const = default;
 };
@@ -155,6 +160,10 @@ struct Status {
     std::string last_message; // last transition / result, e.g. "recording failed: no HMD"
     bool dashboard_open = false;
     bool floor_known = false; // a floor transform was received
+    // Vertical play-space offset the overlay last reported (metres, nullopt =
+    // unknown) and, if it is above chaperone::kOffsetWarnMetres, a warning.
+    std::optional<double> play_space_offset;
+    std::string floor_warning;
     SnapshotSummary snapshot;
     Config config;
     HookHealth hooks;

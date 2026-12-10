@@ -832,3 +832,42 @@ ACTIVE continues, tracking back → the anchor follows; then a test-mode restart
 `power.turnOffScreensTimeout = 0.1` (`steamvr-test.ps1 start -ExtraSettings '<json>'`, TestLib
 `Restart-TestMode -ExtraSettings @{ power = @{ ... } }`): ACTIVE with a still headset is cancelled by
 standby after ~10 s.
+
+## Space drag / play-space offsets (9.6)
+
+OpenVR Advanced Settings (source: `MoveCenterTabController.cpp`) moves the play space with
+`IVRChaperoneSetup::SetWorkingStandingZeroPoseToRawTrackingPose` + `ShowWorkingSetPreview` (yaw-only
+universe; it commits `EChaperoneConfigFile_Live` only on some resets). `vrprobe space-drag --dy M
+[--dx/--dz] --hold S` does the same (preview only, nothing committed; then
+`HideWorkingSetPreview` + `RevertWorkingCopy`). Measured in test mode:
+
+- Preview of the standing zero 0.3 m up in raw space: every app's
+  `GetRawZeroPoseToStandingAbsoluteTrackingPose` gets m[1][3] = -0.3 (the overlay saw it ~1.1 s after
+  the call, right after a `VREvent_ChaperoneFlushCache`: clients cache the transform until that event
+  is processed). `GetLiveSeatedZeroPoseToRawTrackingPose` moves too.
+- `ExportLiveToBuffer` (= the saved chaperone) does **not** change with a preview: its universe's
+  `standing.translation` stays. After a commit (one-off experiment, `CommitWorkingCopy(Live, true)`,
+  restored by `steamvr-test.ps1 stop`) the export had `translation[1] = -0.2` for a standing zero 0.2 m
+  up, i.e. `translation` is the raw→standing translation. So the vertical offset of the live play space
+  against the saved chaperone is `raw_to_standing m[1][3] - standing.translation[1]` (yaw about Y
+  doesn't change it), for the universe `Prop_CurrentUniverseId_Uint64` (`common/chaperone.h`,
+  unit-tested). A committed drag can't be detected this way; it is then the saved chaperone.
+- `RevertWorkingCopy` in another process while a preview runs returns the previewed standing zero, so
+  the working copy can't be used for detection (and vrprobe `chaperone` no longer touches it).
+- The preview ends when the previewing process hides it / exits; the chaperone file is unchanged
+  (checked with `cmp` after `stop`).
+
+Implementation: the overlay sends `floor` with `play_space_offset` on connect, chaperone events,
+before arm/record, and from a ~4 Hz check whenever the transform changed (> 1e-4) or the offset
+(re-read every second) changed by > 5 mm; `ipc_cli` sends the offset with its floor too. The driver
+re-publishes the replay table with the new floor during ACTIVE (`replay: floor changed during ACTIVE`,
+held anchor and raw-space heading kept), and reports `play_space_offset` / `floor_warning` in the
+status (above 2 cm; `record` logs it). Overlay: health panel row "Floor: play space offset (space
+drag?)" and the Record button's sub-text.
+
+Integration test `tests/integration/17_space_drag.ps1`: overlay started with the test option
+`--ignore-chaperone-events` (so only the ~4 Hz check can notice the drag), snapshot recorded, ACTIVE,
+`vrprobe space-drag --dy 0.3`: the overlay sends `floor sent (changed)` within ~0.6 s, every replayed
+device moves up 0.3 m in raw space and the replayed headset's standing Y stays the recorded height;
+status `play_space_offset` -0.3 with the warning; the saved chaperone is unchanged; `record` logs the
+warning; when the drag ends the floor, the replay and the warning go back.
