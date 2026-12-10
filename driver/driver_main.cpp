@@ -9,6 +9,7 @@
 
 #include "hooks.h"
 #include "log.h"
+#include "pose_state.h"
 #include "version.h"
 
 #define HMD_DLL_EXPORT extern "C" __declspec(dllexport)
@@ -23,6 +24,7 @@ public:
         VR_INIT_SERVER_DRIVER_CONTEXT(pDriverContext);
         log::Init();
         VRCR_LOG("vrchatrecal %s loaded (pid %lu)", Version(), GetCurrentProcessId());
+        pose_state::Reset();
         if (!hooks::Install()) {
             VRCR_LOG("pose hook unavailable: %s", hooks::GetStatus().error.c_str());
         }

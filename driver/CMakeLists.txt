@@ -5,7 +5,9 @@ add_library(driver_vrchatrecal SHARED
     hooks.h
     hooks.cpp
     log.h
-    log.cpp)
+    log.cpp
+    pose_state.h
+    pose_state.cpp)
 target_include_directories(driver_vrchatrecal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(driver_vrchatrecal PRIVATE
     vrcr_common vrcr_options openvr_headers minhook shell32 ole32)

@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "log.h"
+#include "pose_state.h"
 
 namespace vrcr::hooks {
 
@@ -193,6 +194,7 @@ void DetourTrackedDevicePoseUpdated(vr::IVRServerDriverHost* self, uint32_t unWh
     if (guard.Active()) {
         try {
             g_poseCalls.fetch_add(1, std::memory_order_relaxed);
+            pose_state::Store(unWhichDevice, newPose, unPoseStructSize);
         } catch (...) {
         }
     }

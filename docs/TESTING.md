@@ -215,3 +215,12 @@ one class plus a `_005` shim class) / `IVRProperties` / `IVRDriverLog`, or loads
 compares what the fake host's original function receives byte for byte. (Note that
 `VR_INIT_SERVER_DRIVER_CONTEXT` needs non-null `IVRSettings`, `IVRDriverManager` and
 `IVRResources` too.)
+
+`driver/pose_state.*` keeps the latest submitted `DriverPose_t` per device index (64 slots,
+one cache line aligned slot each) with a timestamp (QPC ns) and an update counter. The detour
+writes with a sequence lock (writer claims the slot by CAS, so two threads writing one index
+can't interleave; after ~1000 spins the sample is dropped instead of blocking); readers
+(`pose_state::Latest`) retry until they get a consistent copy. No allocation, no locks in the
+detour. Harness results (Debug build, fake host): two writer threads + one reader on one index
+for 0.5 s, ~3.7 M stores / 2.9 M reads, 0 torn reads; overhead of the hooked call ~90 ns
+(hook + guard + store incl. `QueryPerformanceCounter`) vs. ~25 ns for the plain virtual call.
