@@ -6,6 +6,9 @@
 //   never sent an update while the click did).
 // - EvaluateAvailability: whether trigger detection works for both hands, and
 //   why not (8.2).
+// - TriggerEndDetector: the end condition in ACTIVE (8.3): both triggers
+//   released (< 0.2) since activation, then both at or above the threshold
+//   for the confirm delay.
 #pragma once
 
 #include <cstdint>
@@ -53,5 +56,39 @@ struct TriggerAvailability {
 // plus " (input updates seen from components created before the hooks)" when
 // such updates were seen.
 TriggerAvailability EvaluateAvailability(const TriggerAvailabilityInput& in);
+
+class TriggerEndDetector {
+public:
+    static constexpr double kReleaseLevel = 0.2;
+
+    enum class Phase {
+        WaitRelease, // a trigger hasn't been released since activation
+        WaitPull,    // both released; waiting for both >= threshold
+        Confirming,  // both >= threshold since PulledSince()
+        Confirmed,   // held for the confirm delay (reported once by Update)
+    };
+
+    // Start of ACTIVE: both triggers must be released first.
+    void Reset();
+
+    // Feeds the current levels (nullopt = that hand's trigger unavailable).
+    // Returns true once, when both triggers have been held at or above
+    // `threshold` for `confirmDelaySeconds` after both were released.
+    bool Update(double now, std::optional<double> left, std::optional<double> right, double threshold,
+                double confirmDelaySeconds);
+
+    Phase GetPhase() const { return phase_; }
+    bool LeftReleased() const { return left_released_; }
+    bool RightReleased() const { return right_released_; }
+    double PulledSince() const { return pulled_since_; }
+
+private:
+    Phase phase_ = Phase::WaitRelease;
+    bool left_released_ = false;
+    bool right_released_ = false;
+    double pulled_since_ = 0;
+};
+
+const char* TriggerPhaseName(TriggerEndDetector::Phase p); // "wait_release", ...
 
 } // namespace vrcr

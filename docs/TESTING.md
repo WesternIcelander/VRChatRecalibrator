@@ -481,3 +481,29 @@ Findings (read-only look at the installed SteamVR and its logs, 2026-12; SteamVR
   one relative to hooks installed later (Space Calibrator, Virtual Desktop's TrackedDeviceAdded
   hook), which interacts with step 9.1/9.2. To verify at checkpoint 10.1 (driver order in
   `vrserver.txt`, `trigger: detection available` in `driver.log`) before deciding.
+
+### Ending ACTIVE with the triggers (8.3)
+
+`TriggerEndDetector` (`driver/trigger_logic.*`, unit-tested with a fake clock in
+`tests/unit/test_trigger.cpp`) runs in `Controller::RunFrame` before `StateMachine::Tick`, only while
+ACTIVE in triggers mode (`StateMachine::UsesTriggers()`: not in timer mode, not after the 8.2
+fallback). `Controller::EnterActive` resets it. Per frame it gets each hand's level from
+`trigger_watch` (value, click 1/0 as fallback, `nullopt` when the hand has no trigger):
+
+1. `wait_release`: each trigger must be seen below 0.2 once since activation (latched per hand, so
+   triggers held while entering ACTIVE count only after they are let go; the two needn't be released
+   at the same moment).
+2. `wait_pull`: both at or above `trigger_threshold` (default 0.8) at the same time.
+3. `confirming`: held for `trigger_confirm_delay_ms` (default 300); if either drops below the
+   threshold (or its hand becomes unavailable) it goes back to `wait_pull` and the delay starts over.
+4. `confirmed` → `StateMachine::TriggersConfirmed` → `ACTIVE -> IDLE (triggers)`.
+
+The hard timeout (30 s) always applies; timer mode never looks at the triggers. driver.log:
+`triggers: both released, waiting for both >= 0.80 (left 0.10, right 0.00)`,
+`triggers: both pulled (left 0.90, right 1.00), confirming for 300 ms`,
+`triggers: confirmed (left 0.90, right 1.00; left dev-1, right dev-2)`.
+
+Offline check (harness 3, stages `record triggers`): left hand = value + click, right hand = click
+only (through the `_003` shim): activation with both held → still ACTIVE after 0.8 s; released, then
+each trigger alone → ACTIVE; both pulled and let go after 150 ms → ACTIVE; both held → IDLE (triggers)
+after ≥ 0.3 s, replay stopped; timer mode with both pulled → IDLE (timer) after `timer_seconds`.

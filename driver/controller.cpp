@@ -129,6 +129,9 @@ void Controller::RunFrame()
             }
         }
     }
+    if (sm_->UsesTriggers()) {
+        EvaluateTriggers(Now());
+    }
     sm_->Tick(Now());
     sm_->SetHasSnapshot(hasSnapshot_);
 }
@@ -449,6 +452,9 @@ void Controller::PublishReplay(bool keepHeldAnchor)
 
 void Controller::EnterActive()
 {
+    // Triggers held while entering ACTIVE must be released first (8.3).
+    triggerEnd_.Reset();
+    triggerPhaseLogged_ = triggerEnd_.GetPhase();
     activeHmdIndex_ = FindAnchorHmdIndex();
     pose_state::Sample hmd;
     if (activeHmdIndex_ == vr::k_unTrackedDeviceIndexInvalid || !pose_state::Latest(activeHmdIndex_, hmd)) {
@@ -528,6 +534,42 @@ void Controller::RestoreRealPoses(const std::vector<uint32_t>& indices)
             hooks::SubmitPoseUnprocessed(host, i, real.pose);
         }
         lastResubmitNs_[i] = 0;
+    }
+}
+
+// --- Trigger end (8.3) --------------------------------------------------------
+
+void Controller::EvaluateTriggers(double now)
+{
+    const trigger_watch::Status& ts = trigger_watch::Current();
+    const bool confirmed = triggerEnd_.Update(now, ts.left, ts.right, config_.trigger_threshold,
+                                              config_.trigger_confirm_delay_ms / 1000.0);
+    const TriggerEndDetector::Phase phase = triggerEnd_.GetPhase();
+    if (phase != triggerPhaseLogged_) {
+        const TriggerEndDetector::Phase previous = triggerPhaseLogged_;
+        triggerPhaseLogged_ = phase;
+        const double l = ts.left.value_or(-1), r = ts.right.value_or(-1);
+        switch (phase) {
+        case TriggerEndDetector::Phase::WaitRelease:
+            break;
+        case TriggerEndDetector::Phase::WaitPull:
+            VRCR_LOG("triggers: %s, waiting for both >= %.2f (left %.2f, right %.2f)",
+                     previous == TriggerEndDetector::Phase::Confirming ? "let go during the confirm delay" : "both released",
+                     config_.trigger_threshold, l, r);
+            break;
+        case TriggerEndDetector::Phase::Confirming:
+            VRCR_LOG("triggers: both pulled (left %.2f, right %.2f), confirming for %d ms", l, r,
+                     config_.trigger_confirm_delay_ms);
+            break;
+        case TriggerEndDetector::Phase::Confirmed:
+            VRCR_LOG("triggers: confirmed (left %.2f, right %.2f; left %s, right %s)", l, r,
+                     ts.left_serials.empty() ? "-" : ts.left_serials.front().c_str(),
+                     ts.right_serials.empty() ? "-" : ts.right_serials.front().c_str());
+            break;
+        }
+    }
+    if (confirmed) {
+        sm_->TriggersConfirmed(now);
     }
 }
 

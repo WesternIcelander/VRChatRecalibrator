@@ -73,4 +73,57 @@ TriggerAvailability EvaluateAvailability(const TriggerAvailabilityInput& in)
     return out;
 }
 
+void TriggerEndDetector::Reset()
+{
+    phase_ = Phase::WaitRelease;
+    left_released_ = false;
+    right_released_ = false;
+    pulled_since_ = 0;
+}
+
+bool TriggerEndDetector::Update(double now, std::optional<double> left, std::optional<double> right,
+                                double threshold, double confirmDelaySeconds)
+{
+    if (phase_ == Phase::Confirmed) {
+        return false;
+    }
+    // Each trigger must have been released once since activation (one held
+    // while entering ACTIVE doesn't count), not necessarily at the same time.
+    if (left && *left < kReleaseLevel) {
+        left_released_ = true;
+    }
+    if (right && *right < kReleaseLevel) {
+        right_released_ = true;
+    }
+    if (!left_released_ || !right_released_) {
+        phase_ = Phase::WaitRelease;
+        return false;
+    }
+    const bool pulled = left && right && *left >= threshold && *right >= threshold;
+    if (!pulled) {
+        phase_ = Phase::WaitPull; // a trigger let go during the delay: start over
+        return false;
+    }
+    if (phase_ != Phase::Confirming) {
+        phase_ = Phase::Confirming;
+        pulled_since_ = now;
+    }
+    if (now - pulled_since_ >= confirmDelaySeconds) {
+        phase_ = Phase::Confirmed;
+        return true;
+    }
+    return false;
+}
+
+const char* TriggerPhaseName(TriggerEndDetector::Phase p)
+{
+    switch (p) {
+    case TriggerEndDetector::Phase::WaitRelease: return "wait_release";
+    case TriggerEndDetector::Phase::WaitPull: return "wait_pull";
+    case TriggerEndDetector::Phase::Confirming: return "confirming";
+    case TriggerEndDetector::Phase::Confirmed: return "confirmed";
+    }
+    return "?";
+}
+
 } // namespace vrcr

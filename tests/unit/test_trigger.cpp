@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <atomic>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -215,4 +216,134 @@ TEST_CASE("trigger availability and reasons (8.2)")
     in.right_without = {"r"};
     a = EvaluateAvailability(in);
     CHECK(a.reason == "right: no trigger component seen for r");
+}
+
+namespace {
+
+// Fake clock; frames every 11 ms like RunFrame at ~90 Hz.
+struct EndHarness {
+    TriggerEndDetector d;
+    double now = 500;
+    double threshold = 0.8;
+    double delay = 0.3;
+    int confirmations = 0;
+    double confirmedAt = -1;
+    EndHarness() { d.Reset(); }
+    void Run(double seconds, std::optional<double> l, std::optional<double> r)
+    {
+        const double end = now + seconds;
+        for (; now < end; now += 0.011) {
+            if (d.Update(now, l, r, threshold, delay)) {
+                ++confirmations;
+                confirmedAt = now;
+            }
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("trigger end: release, pull both, hold for the confirm delay (8.3)")
+{
+    EndHarness h;
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitRelease);
+    h.Run(1, 0.0, 0.0);
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitPull);
+    CHECK(h.d.LeftReleased());
+    CHECK(h.d.RightReleased());
+    h.Run(1, 0.5, 0.79); // below the threshold
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitPull);
+    const double pulledAt = h.now;
+    h.Run(0.25, 0.8, 0.95);
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::Confirming);
+    CHECK(h.d.PulledSince() == doctest::Approx(pulledAt));
+    CHECK(h.confirmations == 0);
+    h.Run(0.2, 0.85, 0.9);
+    CHECK(h.confirmations == 1);
+    CHECK(h.confirmedAt - pulledAt >= 0.3);
+    CHECK(h.confirmedAt - pulledAt < 0.3 + 0.012);
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::Confirmed);
+    h.Run(1, 1.0, 1.0); // reported once
+    CHECK(h.confirmations == 1);
+}
+
+TEST_CASE("trigger end: triggers held at activation must be released first")
+{
+    EndHarness h;
+    h.Run(5, 1.0, 1.0); // held through activation: nothing
+    CHECK(h.confirmations == 0);
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitRelease);
+    h.Run(0.1, 0.1, 1.0); // left released, right still held
+    CHECK(h.d.LeftReleased());
+    CHECK_FALSE(h.d.RightReleased());
+    h.Run(2, 1.0, 1.0);
+    CHECK(h.confirmations == 0);
+    h.Run(0.1, 1.0, 0.19); // right released (left may stay pulled)
+    CHECK(h.d.RightReleased());
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitPull);
+    h.Run(0.5, 1.0, 1.0);
+    CHECK(h.confirmations == 1);
+
+    // 0.2 itself is not "released".
+    h.d.Reset();
+    h.confirmations = 0;
+    h.Run(1, 0.2, 0.2);
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitRelease);
+    h.Run(1, 1.0, 1.0);
+    CHECK(h.confirmations == 0);
+}
+
+TEST_CASE("trigger end: one trigger alone, or letting go during the delay, doesn't end it")
+{
+    EndHarness h;
+    h.Run(0.1, 0.0, 0.0);
+    h.Run(3, 1.0, 0.0);
+    h.Run(3, 0.0, 1.0);
+    CHECK(h.confirmations == 0);
+    // Both pulled, but one let go after 0.2 s: the delay starts over.
+    h.Run(0.2, 1.0, 1.0);
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::Confirming);
+    h.Run(0.05, 1.0, 0.5);
+    CHECK(h.d.GetPhase() == TriggerEndDetector::Phase::WaitPull);
+    const double again = h.now;
+    h.Run(0.2, 1.0, 1.0);
+    CHECK(h.confirmations == 0);
+    h.Run(0.2, 1.0, 1.0);
+    CHECK(h.confirmations == 1);
+    CHECK(h.confirmedAt - again >= 0.3);
+}
+
+TEST_CASE("trigger end: unavailable hands, click levels, zero delay")
+{
+    EndHarness h;
+    h.Run(1, std::nullopt, 0.0);
+    CHECK_FALSE(h.d.LeftReleased());
+    h.Run(1, std::nullopt, 1.0);
+    CHECK(h.confirmations == 0);
+    // Click-only hands (CombineHand gives 0 / 1).
+    h.Run(0.1, 0.0, 0.0);
+    h.delay = 0;
+    h.Run(0.011, 1.0, 1.0);
+    CHECK(h.confirmations == 1);
+
+    // Losing a hand during the delay resets the confirmation.
+    EndHarness g;
+    g.Run(0.1, 0.0, 0.0);
+    g.Run(0.2, 1.0, 1.0);
+    g.Run(0.05, 1.0, std::nullopt);
+    CHECK(g.d.GetPhase() == TriggerEndDetector::Phase::WaitPull);
+    g.Run(0.2, 1.0, 1.0);
+    CHECK(g.confirmations == 0);
+    g.Run(0.15, 1.0, 1.0);
+    CHECK(g.confirmations == 1);
+
+    // Threshold 1.0 needs a full pull.
+    EndHarness f;
+    f.threshold = 1.0;
+    f.Run(0.1, 0.0, 0.0);
+    f.Run(1, 0.99, 1.0);
+    CHECK(f.confirmations == 0);
+    f.Run(1, 1.0, 1.0);
+    CHECK(f.confirmations == 1);
+    CHECK(std::string(TriggerPhaseName(TriggerEndDetector::Phase::Confirming)) == "confirming");
 }

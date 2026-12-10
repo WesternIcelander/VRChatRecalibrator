@@ -20,6 +20,7 @@
 #include "recorder.h"
 #include "snapshot.h"
 #include "state_machine.h"
+#include "trigger_logic.h"
 
 namespace vrcr {
 
@@ -64,6 +65,10 @@ private:
     // 7.2: after replay stopped, re-submits each replayed device's latest real pose.
     void RestoreRealPoses(const std::vector<uint32_t>& indices);
 
+    // Trigger end condition (8.3): feeds the trigger levels to triggerEnd_ while
+    // ACTIVE in triggers mode and ends ACTIVE once both are confirmed.
+    void EvaluateTriggers(double now);
+
     std::filesystem::path dataDir_;
     std::filesystem::path configPath_;
     std::filesystem::path snapshotPath_;
@@ -86,6 +91,10 @@ private:
     std::vector<uint32_t> activeIndices_;
     double lastMappingCheck_ = 0;
     int64_t lastResubmitNs_[64] = {};
+
+    // Trigger end detection while ACTIVE (RunFrame thread); reset in EnterActive.
+    TriggerEndDetector triggerEnd_;
+    TriggerEndDetector::Phase triggerPhaseLogged_ = TriggerEndDetector::Phase::WaitRelease;
 
     std::unique_ptr<StateMachine> sm_;
     ipc::IpcServer ipc_;
