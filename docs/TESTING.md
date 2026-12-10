@@ -783,3 +783,29 @@ later write back stale bytes). Instead:
 Integration test `tests/integration/14_hook_failures.ps1` (both modes, one test-mode restart each):
 status as above, driver.log `pose hook NOT active` / `input hooks NOT active`, vrserver running and
 testrig poses reaching vrprobe unchanged, `record` and `activate` refused.
+
+## Pass-through overhead (9.4)
+
+The pose detour reads the TSC (`__rdtsc`) on entry and right before calling the original and adds the
+difference to relaxed atomics (time, calls, max). `Controller::LogOverhead` takes them every 10 s,
+converts with the TSC rate measured against `QueryPerformanceCounter` over the same window, and logs:
+
+```
+pose hook overhead (10.0 s, idle): 10483 calls (1048/s), mean 87 ns, max 3.0 us per call in our detour before the original (TSC 4.69 GHz)
+```
+
+`idle` = the state was IDLE during the whole window (else `not idle`). What is measured: `DetourGuard`,
+`pose_state::Store` (incl. its `QueryPerformanceCounter` timestamp), `replay::Substitute` (returns at once
+when not ACTIVE) and the size check; not included: MinHook's jump/trampoline (a few ns) and the
+measurement's own atomics (~10-20 ns).
+
+Numbers (this machine, test mode, testrig: 11 devices at ~98 Hz, 2026-12-10):
+
+| Build | Calls / 10 s | Mean | Max |
+|---|---|---|---|
+| Release | 10483 | **87 ns** | 3.0 µs |
+| Debug | 10604 | 275 ns | 6.3 µs |
+
+Well under the 1 µs target (the max is a single preempted call). Integration test
+`tests/integration/15_overhead.ps1` waits for an idle window, prints the line and checks mean < 1 µs
+(`run-integration.ps1 -Config Release -Filter 15_*` for the release numbers).

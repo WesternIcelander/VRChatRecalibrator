@@ -180,6 +180,20 @@ unsigned long long PoseCallCount() noexcept;
 // re-submission (7.2). Works with and without installed hooks. Never throws.
 void SubmitPoseUnprocessed(vr::IVRServerDriverHost* host, uint32_t index, const vr::DriverPose_t& pose) noexcept;
 
+// Pass-through overhead of the pose detour (9.4): time from entering the
+// detour to calling the original (guard, pose store, replay check), measured
+// with the TSC (calibrated against QueryPerformanceCounter over the window).
+// TakeOverhead returns the numbers since the previous call and resets them
+// (RunFrame thread; the first call only starts the window).
+struct Overhead {
+    uint64_t calls = 0;
+    double seconds = 0; // window length
+    double meanNs = 0;
+    double maxNs = 0;
+    double tscGhz = 0;  // TSC ticks per ns
+};
+Overhead TakeOverhead() noexcept;
+
 // Waits up to `maxMs` until no detour is running (any thread). Returns true if
 // none was. RunFrame thread (never from a detour).
 bool WaitForDetours(int maxMs) noexcept;

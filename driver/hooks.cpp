@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <intrin.h>
+
 #include <MinHook.h>
 #include <openvr_driver.h>
 
@@ -469,11 +471,19 @@ PoseUpdatedFn g_poseOriginal[kMaxPoseHooks] = {};
 void* g_poseTargets[kMaxPoseHooks] = {};
 int g_poseIndex = -1;
 std::atomic<unsigned long long> g_poseCalls{0};
+// Time spent in the pose detour before the original is called (TSC ticks),
+// calls measured and the longest call since the last TakeOverhead (9.4).
+std::atomic<uint64_t> g_overheadTicks{0};
+std::atomic<uint64_t> g_overheadCalls{0};
+std::atomic<uint64_t> g_overheadMax{0};
+uint64_t g_overheadLastTsc = 0;
+int64_t g_overheadLastQpc = 0;
 
 template <int N>
 void DetourTrackedDevicePoseUpdated(vr::IVRServerDriverHost* self, uint32_t unWhichDevice,
                                     const vr::DriverPose_t& newPose, uint32_t unPoseStructSize)
 {
+    const uint64_t t0 = __rdtsc(); // overhead measurement (9.4)
     DetourGuard guard;
     // While ACTIVE, snapshot devices get the replayed pose instead (7.1). The
     // real pose is always stored first. No allocation: `replayed` lives on
@@ -496,6 +506,14 @@ void DetourTrackedDevicePoseUpdated(vr::IVRServerDriverHost* self, uint32_t unWh
     const uint32_t size = submit == &newPose ? unPoseStructSize
                                              : (unPoseStructSize < sizeof replayed ? unPoseStructSize
                                                                                    : static_cast<uint32_t>(sizeof replayed));
+    if (guard.Active()) {
+        const uint64_t dt = __rdtsc() - t0;
+        g_overheadTicks.fetch_add(dt, std::memory_order_relaxed);
+        g_overheadCalls.fetch_add(1, std::memory_order_relaxed);
+        uint64_t m = g_overheadMax.load(std::memory_order_relaxed);
+        while (dt > m && !g_overheadMax.compare_exchange_weak(m, dt, std::memory_order_relaxed)) {
+        }
+    }
     g_poseOriginal[N](self, unWhichDevice, *submit, size);
 }
 
@@ -786,6 +804,30 @@ void SubmitPoseUnprocessed(vr::IVRServerDriverHost* host, uint32_t index, const 
     } catch (...) {
     }
     --t_detourDepth;
+}
+
+Overhead TakeOverhead() noexcept
+{
+    LARGE_INTEGER qpc, freq;
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&freq);
+    const uint64_t tsc = __rdtsc();
+    Overhead o;
+    o.calls = g_overheadCalls.exchange(0, std::memory_order_relaxed);
+    const uint64_t ticks = g_overheadTicks.exchange(0, std::memory_order_relaxed);
+    const uint64_t maxTicks = g_overheadMax.exchange(0, std::memory_order_relaxed);
+    if (g_overheadLastQpc != 0 && qpc.QuadPart > g_overheadLastQpc && tsc > g_overheadLastTsc) {
+        o.seconds = static_cast<double>(qpc.QuadPart - g_overheadLastQpc) / static_cast<double>(freq.QuadPart);
+        const double tscPerNs = static_cast<double>(tsc - g_overheadLastTsc) / (o.seconds * 1e9);
+        if (tscPerNs > 0 && o.calls > 0) {
+            o.meanNs = static_cast<double>(ticks) / static_cast<double>(o.calls) / tscPerNs;
+            o.maxNs = static_cast<double>(maxTicks) / tscPerNs;
+        }
+        o.tscGhz = tscPerNs;
+    }
+    g_overheadLastTsc = tsc;
+    g_overheadLastQpc = qpc.QuadPart;
+    return o;
 }
 
 bool WaitForDetours(int maxMs) noexcept

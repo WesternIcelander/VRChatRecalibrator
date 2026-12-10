@@ -69,6 +69,11 @@ private:
     // ACTIVE in triggers mode and ends ACTIVE once both are confirmed.
     void EvaluateTriggers(double now);
 
+    // Logs the pose hook's pass-through overhead every 10 s (9.4).
+    void LogOverhead();
+    double overheadWindowStart_ = 0;
+    bool overheadBusy_ = false;
+
     std::filesystem::path dataDir_;
     std::filesystem::path configPath_;
     std::filesystem::path snapshotPath_;

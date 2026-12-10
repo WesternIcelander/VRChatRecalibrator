@@ -134,6 +134,7 @@ void Controller::RunFrame()
     }
     sm_->Tick(Now());
     sm_->SetHasSnapshot(hasSnapshot_);
+    LogOverhead();
 }
 
 ipc::Response Controller::HandleRequest(const ipc::Request& request)
@@ -575,6 +576,33 @@ void Controller::EvaluateTriggers(double now)
     if (confirmed) {
         sm_->TriggersConfirmed(now);
     }
+}
+
+} // namespace vrcr
+
+namespace vrcr {
+
+// --- Pass-through overhead (9.4) ----------------------------------------------
+
+void Controller::LogOverhead()
+{
+    constexpr double kWindowSeconds = 10.0;
+    const double now = Now();
+    if (sm_->State() != DriverState::Idle) {
+        overheadBusy_ = true;
+    }
+    if (overheadWindowStart_ > 0 && now - overheadWindowStart_ < kWindowSeconds) {
+        return;
+    }
+    const hooks::Overhead o = hooks::TakeOverhead();
+    if (overheadWindowStart_ > 0 && hooks::PoseHookActive() && o.seconds > 0) {
+        VRCR_LOG("pose hook overhead (%.1f s, %s): %llu calls (%.0f/s), mean %.0f ns, max %.1f us per call in our "
+                 "detour before the original (TSC %.2f GHz)",
+                 o.seconds, overheadBusy_ ? "not idle" : "idle", static_cast<unsigned long long>(o.calls),
+                 static_cast<double>(o.calls) / o.seconds, o.meanNs, o.maxNs / 1000.0, o.tscGhz);
+    }
+    overheadWindowStart_ = now;
+    overheadBusy_ = sm_->State() != DriverState::Idle;
 }
 
 } // namespace vrcr
