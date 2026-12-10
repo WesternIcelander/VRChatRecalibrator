@@ -1,6 +1,9 @@
 # The SteamVR driver DLL: driver_vrchatrecal.dll.
 # Drivers use only openvr_driver.h; they must not link openvr_api.
 add_library(driver_vrchatrecal SHARED
-    driver_main.cpp)
+    driver_main.cpp
+    log.h
+    log.cpp)
+target_include_directories(driver_vrchatrecal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(driver_vrchatrecal PRIVATE
-    vrcr_common vrcr_options openvr_headers minhook)
+    vrcr_common vrcr_options openvr_headers minhook shell32 ole32)

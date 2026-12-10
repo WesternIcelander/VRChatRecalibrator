@@ -116,7 +116,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 
 ### Phase 1 — Minimal driver that loads and logs
 
-- [ ] **1.1** `HmdDriverFactory` returning an `IServerTrackedDeviceProvider` (no devices) and `log.*` (wraps `VRDriverLog()`, also writes `%APPDATA%\VRChatRecalibrator\driver.log` with timestamps, rotated at ~1 MB).
+- [x] **1.1** `HmdDriverFactory` returning an `IServerTrackedDeviceProvider` (no devices) and `log.*` (wraps `VRDriverLog()`, also writes `%APPDATA%\VRChatRecalibrator\driver.log` with timestamps, rotated at ~1 MB).
 
 ### Phase 2 — Test tooling
 
