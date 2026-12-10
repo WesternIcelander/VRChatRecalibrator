@@ -196,7 +196,7 @@ Purpose: catch real-hardware surprises (SlimeVR update pattern, real controller 
 
 ### Phase 13 — Packaging and docs
 
-- [ ] **13.1** `zip` target producing `vrchatrecal-<version>.zip` from the package folder (release build, no debug commands).
+- [x] **13.1** `zip` target producing `vrchatrecal-<version>.zip` from the package folder (release build, no debug commands).
 - [ ] **13.2** `docs/INSTALL.md` (build, install via `vrpathreg adddriver` or copy into `SteamVR/drivers/`, `activateMultipleDrivers`, uninstall, Space Calibrator note, log/snapshot locations), `docs/USER_GUIDE.md` (record once standing; calibration flow from bed; timer mode; when to re-record), root `README.md` (description, links, known limitations).
 - [ ] **13.3** Full regression: unit tests + all integration tests pass on the release package.
 

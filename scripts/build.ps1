@@ -20,6 +20,10 @@
 .PARAMETER Package
     Also build the `package` target (build/package/vrchatrecal/).
 
+.PARAMETER Zip
+    Also build the `zip` target: build/vrchatrecal-<version>.zip (package folder +
+    README/INSTALL/USER_GUIDE). Release only.
+
 .PARAMETER Test
     Run the unit tests with ctest after building.
 
@@ -28,6 +32,7 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Config Release -Package -Test
+    powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Config Release -Zip
 #>
 [CmdletBinding()]
 param(
@@ -36,6 +41,7 @@ param(
     [int]$Jobs = 0,
     [string[]]$Target = @(),
     [switch]$Package,
+    [switch]$Zip,
     [switch]$Test,
     [switch]$Reconfigure
 )
@@ -90,6 +96,12 @@ try {
         Invoke-Checked $cmakePath @('--build', $buildDir, '--config', $Config, '--target', 'package',
             '--', '/nodeReuse:false', '/nologo', '/v:minimal')
         Write-Host "Package: $(Join-Path $buildDir 'package\vrchatrecal')" -ForegroundColor Green
+    }
+
+    if ($Zip) {
+        Invoke-Checked $cmakePath @('--build', $buildDir, '--config', $Config, '--target', 'zip',
+            '--', '/nodeReuse:false', '/nologo', '/v:minimal')
+        Get-ChildItem (Join-Path $buildDir 'vrchatrecal-*.zip') | ForEach-Object { Write-Host "Zip: $($_.FullName)" -ForegroundColor Green }
     }
 
     if ($Test) {

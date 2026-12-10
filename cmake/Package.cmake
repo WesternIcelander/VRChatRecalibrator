@@ -30,3 +30,18 @@ add_custom_target(package
     DEPENDS driver_vrchatrecal vrchatrecal_overlay
     COMMENT "Assembling ${VRCR_PACKAGE_DIR}"
     VERBATIM)
+
+# `zip` target: build/vrchatrecal-<version>.zip with the driver folder
+# (vrchatrecal/, from the `package` target) and the user documentation.
+# Release builds only (no debug commands); fails for other configurations.
+set(VRCR_ZIP "${CMAKE_BINARY_DIR}/vrchatrecal-${PROJECT_VERSION}.zip")
+add_custom_target(zip
+    COMMAND ${CMAKE_COMMAND}
+            -DCONFIG=$<CONFIG>
+            "-DPACKAGE_PARENT=${CMAKE_BINARY_DIR}/package"
+            "-DZIP=${VRCR_ZIP}"
+            "-DDOCS=${CMAKE_SOURCE_DIR}/README.md$<SEMICOLON>${CMAKE_SOURCE_DIR}/docs/INSTALL.md$<SEMICOLON>${CMAKE_SOURCE_DIR}/docs/USER_GUIDE.md"
+            -P "${CMAKE_SOURCE_DIR}/cmake/MakeZip.cmake"
+    COMMENT "Creating ${VRCR_ZIP}"
+    VERBATIM)
+add_dependencies(zip package)

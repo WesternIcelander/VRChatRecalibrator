@@ -918,3 +918,16 @@ Integration test `tests/integration/17_space_drag.ps1`: overlay started with the
 device moves up 0.3 m in raw space and the replayed headset's standing Y stays the recorded height;
 status `play_space_offset` -0.3 with the warning; the saved chaperone is unchanged; `record` logs the
 warning; when the drag ends the floor, the replay and the warning go back.
+
+## Release zip (13.1)
+
+`scripts/build.ps1 -Config Release -Zip` builds the `zip` target (`cmake/Package.cmake`,
+`cmake/MakeZip.cmake`): `build/vrchatrecal-<version>.zip` (version = `project(VERSION)` in the root
+`CMakeLists.txt`) containing the `vrchatrecal/` driver folder from the `package` target plus
+`README.md`, `INSTALL.md` and `USER_GUIDE.md` at the top level. The target fails for any other
+configuration ("The zip is made from a Release build only"), so the zip never contains debug
+commands: `VRCR_DEBUG_COMMANDS` is only defined for Debug (`common/CMakeLists.txt`), the Release
+driver refuses `activate` (`ipc_cli activate` exit 3, checked by `05_ipc_status` in Release) and
+the Release overlay rejects `--test-click` in VR mode (exit code 1, usage error; checked by hand).
+Note: `build/package/vrchatrecal/` is shared by both configurations and holds whatever was built
+last; the zip is assembled right after a Release `package` build.
