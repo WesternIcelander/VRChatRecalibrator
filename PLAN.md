@@ -209,5 +209,5 @@ Follows `docs/USER_GUIDE.md`, so the guide gets tested too.
 - [x] **14.3** 👤 In VRChat: press Calibrate, open and close the SteamVR dashboard; confirm VRChat stays in calibration mode.
 - [ ] **14.4** 👤 From bed, with elbow trackers: full flow (Calibrate → dashboard → **Fake T-pose** → close with system button → release, pull both triggers); check the avatar afterwards (arms, elbows, hips, feet while moving).
 - [x] **14.5** 👤 From bed, without elbow trackers, in timer mode; also **Cancel** while ARMED.
-- [ ] **14.6** 👤 Compare with a normal standing calibration.
+- [x] **14.6** 👤 Compare with a normal standing calibration.
 - [ ] **14.7** Claude: write the results in `docs/TESTING.md`, file follow-ups for anything that failed.
