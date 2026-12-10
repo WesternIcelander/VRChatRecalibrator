@@ -1,0 +1,12 @@
+# Check out all text files with LF line endings, on every platform.
+* text=auto eol=lf
+
+# Binary files: never touch line endings.
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.dll  binary
+*.exe  binary
+*.lib  binary
+*.pdb  binary
+*.zip  binary
