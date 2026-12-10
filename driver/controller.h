@@ -35,6 +35,10 @@ public:
     void RunFrame();
     // SteamVR entered standby: cancels ARMED / ACTIVE / RECORDING (9.5).
     void OnStandby();
+    // Cleanup (12.1): from now on every status says overlay_should_quit.
+    void RequestOverlayQuit() { overlayShouldQuit_ = true; }
+    // Executes queued IPC requests only (Cleanup, while waiting for the overlay).
+    void ServeIpc();
 
 private:
     double Now() const;
@@ -110,6 +114,7 @@ private:
     std::unique_ptr<StateMachine> sm_;
     ipc::IpcServer ipc_;
     bool ipcRunning_ = false;
+    bool overlayShouldQuit_ = false;
 };
 
 // Snapshot/status role name for a device: "hmd", "left_hand", "right_hand",

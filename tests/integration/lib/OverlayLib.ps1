@@ -2,7 +2,8 @@
 # after TestLib.ps1:  . (Join-Path (Get-RepoRoot) 'tests\integration\lib\OverlayLib.ps1')
 #
 # The overlay under test is build\bin\<Config>\vrchatrecal_overlay.exe, started by the test
-# (the driver doesn't launch it before step 12.1). Images for review are written to
+# (test mode sets driver_vrchatrecal.launch_overlay = false, so the driver doesn't start one;
+# 18_overlay_lifecycle covers the driver-started overlay). Images for review are written to
 # %LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\overlay-images\ (kept after the run,
 # overwritten by the next one).
 
@@ -25,7 +26,7 @@ function Reset-OverlayImageDir {
     Get-ChildItem $d -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
-# Stops every vrchatrecal_overlay process (e.g. one the driver started, once step 12.1 exists).
+# Stops every vrchatrecal_overlay process (e.g. one the driver started).
 function Stop-AllOverlays {
     $procs = @(Get-Process vrchatrecal_overlay -ErrorAction SilentlyContinue)
     foreach ($p in $procs) { try { $p.Kill() } catch { } }

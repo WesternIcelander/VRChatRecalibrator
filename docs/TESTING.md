@@ -167,6 +167,8 @@ What `start` does:
    overrides), tracker roles `/devices/testrig/testrig-*` (waist, chest, feet, knees, elbows), and
    `driver_<name>.enable = false` for every other installed or registered driver, so no real
    headset or SlimeVR/Virtual Desktop driver is activated.
+   `driver_vrchatrecal.launch_overlay = false` (tests start their own overlay; `-DriverSettings
+   '{"launch_overlay": true}'` lets the driver start the package's overlay as in normal use).
    `driver_vrchatrecal.data_dir` points to `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\data\`,
    which is emptied first (see "Driver data folder" below).
    Adds a chaperone universe for the testrig HMD to `chaperone_info.vrchap` (see below).
@@ -616,6 +618,51 @@ Findings from the first runs:
   texture). `TestClicker` now retries an unresolved target for 30 frames before giving up.
 - When an overlay is restarted while the dashboard is open, SteamVR shows the new overlay with the
   same key again, so it is visible (and clicks start) before `Show-OverlayDashboard` is called.
+
+## Overlay lifecycle (12.1, 12.2)
+
+`driver/overlay_launcher.*`: at the end of `Init` the driver starts
+`vrchatrecal_overlay.exe` from its own `bin\win64\` folder (found with `GetModuleHandleEx` +
+`GetModuleFileName` on the DLL), unless the overlay's single-instance mutex
+`Local\VRChatRecalibratorOverlay` exists (an overlay is already running) or the bool setting
+`driver_vrchatrecal.launch_overlay` is `false` (default `true`, in the package's
+`default.vrsettings`; test mode sets it to `false`). The process is created suspended (working
+folder = its own folder, no arguments), put into a Job Object with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and resumed. vrserver holds the only job handle, so when
+vrserver ends without `Cleanup` (crash, killed) Windows closes the handle and kills the overlay.
+driver.log: `overlay: started <path> (pid N, job: kill on close)`.
+
+The overlay is started while vrserver is still loading drivers; its `VR_Init` retry (Background
+init first, so it never starts SteamVR itself) now waits up to 60 s.
+
+`Cleanup`: the controller sets `overlay_should_quit` in every status it answers, then
+`overlay_launcher::Stop` keeps serving IPC requests (`Controller::ServeIpc`, since `RunFrame` no
+longer runs) for up to 2 s while waiting for the overlay to exit (it polls status at ~4 Hz), then
+terminates it and closes the job. On a normal SteamVR quit the overlay has usually already exited
+on `VREvent_Quit` (`overlay: had already exited (pid N, exit code 0)`).
+
+Integration test `18_overlay_lifecycle` (runs in Debug and Release; restarts test mode with
+`launch_overlay = true` and delayed controller creation, three times):
+
+1. the overlay runs from `build\package\vrchatrecal\bin\win64\`, its parent is vrserver, driver.log
+   names its pid, `overlay.log` (test data folder) shows `driver connected`; the user-guide flow
+   with no debug features: dashboard opened (vrprobe), the overlay reports it, `ipc_cli record`,
+   `ipc_cli arm`, testrig system button closes the dashboard → ACTIVE (headset replayed at the
+   recorded height), one trigger alone doesn't end it, release + both pulled → IDLE (triggers); a
+   manually started second copy exits with code 4 while the first keeps running. Then a graceful
+   quit (testrig `quit`): overlay gone within 5 s of vrserver, `VREvent_Quit` in overlay.log,
+   Cleanup logged that it had exited.
+2. graceful quit again.
+3. "crash": every SteamVR process of the session is killed (vrmonitor/vrstartup first); Cleanup
+   never runs, the overlay is gone within 5 s (job object).
+
+After each: no `vrchatrecal_overlay.exe` left. Finally test mode is restarted with the defaults
+and the log shows `overlay: not started (driver_vrchatrecal.launch_overlay is false)`.
+
+Found while writing it: with both testrig triggers held (value 1, click 1) the testrig system
+button did not close the SteamVR dashboard (the driver stayed ARMED); with the triggers released
+it does. In real use the trigger that pressed **Fake T-pose** is released before the system
+button is pressed, so this doesn't matter, but the user guide says to let go of the triggers first.
 
 ## Coexistence with other pose hooks / Space Calibrator (9.1, 9.2)
 

@@ -726,13 +726,16 @@ function Wait-SessionSettled($State, $Loc) {
     $runtimeDir = [IO.Path]::GetFullPath($Loc.Runtime).TrimEnd('\') + '\'
     $deadline = (Get-Date).AddSeconds(60)
     $probeOut = Join-Path $StateDir 'settle-probe.json'
+    # The overlay of the driver under test (started by vrserver, step 12.1) is expected.
+    $driverDir = [IO.Path]::GetFullPath($DriverPath).TrimEnd('\') + '\'
     while ($true) {
         $why = @()
         $auto = Get-AutolaunchLogLines $Loc $launchUtc
         if ($auto.Count -gt 0) { throw ("SteamVR auto-launched apps despite autolaunch=false: " + ($auto -join ' | ')) }
         foreach ($a in (Get-LaunchedApps $State)) {
             if ($a.path -and -not $a.path.StartsWith($runtimeDir, [StringComparison]::OrdinalIgnoreCase) -and
-                -not $a.path.StartsWith($env:windir, [StringComparison]::OrdinalIgnoreCase)) {
+                -not $a.path.StartsWith($env:windir, [StringComparison]::OrdinalIgnoreCase) -and
+                -not $a.path.StartsWith($driverDir, [StringComparison]::OrdinalIgnoreCase)) {
                 throw "SteamVR started an app that is not part of SteamVR: $($a.name) ($($a.id)) $($a.path)"
             }
         }
@@ -858,6 +861,9 @@ function Invoke-Start {
             $dv = Get-Section $settings 'driver_vrchatrecal'
             Set-Prop $dv 'enable' $true
             Set-Prop $dv 'data_dir' $TestDataDir
+            # Tests start their own overlay (build\bin, with test options); -DriverSettings
+            # '{"launch_overlay": true}' lets the driver start the package's overlay as in normal use.
+            Set-Prop $dv 'launch_overlay' $false
             Merge-JsonInto $dv $DriverSettings
         }
         if ($TestHook) {

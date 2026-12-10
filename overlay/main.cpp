@@ -56,7 +56,7 @@ using Clock = std::chrono::steady_clock;
 constexpr char kOverlayKey[] = "vrchatrecal.dashboard";
 constexpr char kOverlayName[] = "T-Pose Calibrator";
 constexpr wchar_t kMutexName[] = L"Local\\VRChatRecalibratorOverlay";
-constexpr auto kVrInitTimeout = std::chrono::seconds(30);
+constexpr auto kVrInitTimeout = std::chrono::seconds(60); // started by the driver while vrserver starts
 constexpr auto kNoticeDuration = std::chrono::seconds(8);
 
 std::string Narrow(const std::wstring& w)

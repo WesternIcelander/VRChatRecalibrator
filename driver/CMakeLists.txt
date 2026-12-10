@@ -12,6 +12,8 @@ add_library(driver_vrchatrecal SHARED
     hooks.cpp
     log.h
     log.cpp
+    overlay_launcher.h
+    overlay_launcher.cpp
     trigger_watch.h
     trigger_watch.cpp)
 target_include_directories(driver_vrchatrecal PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

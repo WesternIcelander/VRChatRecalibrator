@@ -191,7 +191,7 @@ Purpose: catch real-hardware surprises (SlimeVR update pattern, real controller 
 
 ### Phase 12 — Overlay lifecycle
 
-- [ ] **12.1** `overlay_launcher.*`: in `Init`, locate the driver folder (`GetModuleFileName`), skip if the overlay mutex exists, else `CreateProcess` the EXE in its own folder inside a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. In `Cleanup`, send quit over IPC, wait ~2 s, then terminate.
+- [x] **12.1** `overlay_launcher.*`: in `Init`, locate the driver folder (`GetModuleFileName`), skip if the overlay mutex exists, else `CreateProcess` the EXE in its own folder inside a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. In `Cleanup`, send quit over IPC, wait ~2 s, then terminate.
 - [ ] **12.2** Integration test: overlay starts with SteamVR and exits with it; 3 SteamVR restarts leave no orphan `vrchatrecal_overlay.exe`; a manually started second copy exits at once.
 
 ### Phase 13 — Packaging and docs

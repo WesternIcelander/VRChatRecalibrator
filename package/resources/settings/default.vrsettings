@@ -1,6 +1,7 @@
 {
     "driver_vrchatrecal": {
         "enable": true,
-        "loadPriority": 10000
+        "loadPriority": 10000,
+        "launch_overlay": true
     }
 }

@@ -15,6 +15,7 @@
 #include "device_map.h"
 #include "hooks.h"
 #include "log.h"
+#include "overlay_launcher.h"
 #include "pose_state.h"
 #include "replay.h"
 #include "trigger_watch.h"
@@ -73,6 +74,18 @@ std::string StringSetting(const char* key)
     return err == vr::VRSettingsError_None ? std::string(buf) : std::string();
 }
 
+// Bool setting of the driver_vrchatrecal section, `fallback` if unset.
+bool BoolSetting(const char* key, bool fallback)
+{
+    vr::IVRSettings* settings = vr::VRSettings();
+    if (!settings) {
+        return fallback;
+    }
+    vr::EVRSettingsError err = vr::VRSettingsError_None;
+    const bool value = settings->GetBool(kSettingsSection, key, &err);
+    return err == vr::VRSettingsError_None ? value : fallback;
+}
+
 class DeviceProvider final : public vr::IServerTrackedDeviceProvider {
 public:
     vr::EVRInitError Init(vr::IVRDriverContext* pDriverContext) override
@@ -104,12 +117,27 @@ public:
         } catch (...) {
             VRCR_LOG("controller init failed");
         }
+        // Dashboard overlay (12.1); driver_vrchatrecal.launch_overlay = false turns
+        // this off (test mode does, so tests start their own overlay).
+        if (BoolSetting("launch_overlay", true)) {
+            overlay_launcher::Start();
+        } else {
+            VRCR_LOG("overlay: not started (%s.launch_overlay is false)", kSettingsSection);
+        }
         return vr::VRInitError_None;
     }
 
     void Cleanup() override
     {
         VRCR_LOG("vrchatrecal cleanup");
+        try {
+            // The overlay polls status at ~4 Hz and exits when it says
+            // overlay_should_quit; keep answering while waiting for it (12.1).
+            m_controller.RequestOverlayQuit();
+            overlay_launcher::Stop([this] { m_controller.ServeIpc(); }, 2000);
+        } catch (...) {
+            VRCR_LOG("overlay stop: exception");
+        }
         try {
             m_controller.Shutdown();
         } catch (...) {

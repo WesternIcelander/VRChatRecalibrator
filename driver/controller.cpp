@@ -93,6 +93,13 @@ void Controller::Shutdown()
     }
 }
 
+void Controller::ServeIpc()
+{
+    if (sm_ && ipcRunning_) {
+        ipc_.ProcessPending([this](const ipc::Request& r) { return HandleRequest(r); });
+    }
+}
+
 void Controller::LoadSnapshotFile()
 {
     std::string err;
@@ -264,6 +271,7 @@ ipc::Status Controller::BuildStatus(double now) const
     s.floor_known = floorKnown_;
     s.play_space_offset = playSpaceOffset_;
     s.floor_warning = floorWarning_;
+    s.overlay_should_quit = overlayShouldQuit_;
     s.config = config_;
 
     const hooks::Status hs = hooks::GetStatus();
