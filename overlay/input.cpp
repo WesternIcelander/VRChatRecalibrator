@@ -81,12 +81,19 @@ void TestClicker::Pump(const Resolver& resolve, float textureHeight,
         if (pending_.empty())
             return;
         const std::string spec = pending_.front();
-        pending_.pop_front();
         if (!resolve(spec, x_, y_)) {
+            // The layout is filled while rendering: a widget can be missing for the first frames
+            // (e.g. the settings before the first status arrived). Retry for ~30 frames.
+            if (++misses_ < kMaxMisses)
+                return;
+            pending_.pop_front();
+            misses_ = 0;
             if (log)
                 log("test-click: unknown target '" + spec + "'");
             return;
         }
+        pending_.pop_front();
+        misses_ = 0;
         char buf[200];
         std::snprintf(buf, sizeof(buf), "test-click: %s at (%.0f, %.0f)", spec.c_str(), x_, y_);
         if (log)

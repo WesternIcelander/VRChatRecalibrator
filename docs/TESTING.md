@@ -586,3 +586,33 @@ close in triggers mode with both triggers held → no end; released, each trigge
 threshold → no end; both pulled → IDLE (triggers) after ≥ 300 ms with the right values per hand in the
 log and the real (`lying_back`) poses back; with a 1.5 s confirm delay, letting go during the delay
 restarts it; timer mode (4 s) ignores pulled triggers and ends by the timer.
+
+## Dashboard overlay tests (11.2, 11.6)
+
+Helpers: `tests/integration/lib/OverlayLib.ps1`. The overlay under test is
+`build\bin\<Config>\vrchatrecal_overlay.exe`, started by the tests (`--log`, `--dump-png`,
+`--test-image`, debug-only `--test-click <widget id|x,y>`); `vrprobe show-dashboard` opens the
+dashboard on it and `vrprobe overlay --png` saves what SteamVR holds (`GetOverlayImageData`).
+Review images: `%LOCALAPPDATA%\VRChatRecalibrator\steamvr-test\overlay-images\`.
+
+- `11_overlay_texture`: the test image (four quadrants, 1600x1100) read back through
+  `GetOverlayImageData` matches; overlay log shows VR_Init, renderer adapter, thumbnail,
+  `SetOverlayTexture` ok.
+- `12_overlay`: restarts test mode with `device_creation_delay_ms = 3000` (trigger detection
+  available). Record T-pose clicked → floor sent before record, countdown, snapshot saved; settings
+  clicked (auto-end timer, timer +5 s) → `set_config`, `config.json`, shown again after an overlay
+  restart; Fake T-pose → ARMED, testrig system button closes the dashboard → ACTIVE
+  (`dashboard closed` reported by the overlay); Cancel → IDLE; a second instance exits with code 4.
+  Images: `no_snapshot` (usually already in the countdown, the click is quick), `recording_countdown`,
+  `idle`, `settings_timer`, `armed`, `active`.
+
+Findings from the first runs:
+
+- Room setup blocks the dashboard (see "Real SteamVR behaviour" above); test mode adds a chaperone
+  for the testrig universe so it isn't launched.
+- `--test-click` targets are resolved from the layout of the last rendered frame. Clicks start as
+  soon as the overlay is visible and has a status, which can be before a frame with the settings
+  section was rendered (`test-click: unknown target 'auto_end_timer'` 12 ms before the first
+  texture). `TestClicker` now retries an unresolved target for 30 frames before giving up.
+- When an overlay is restarted while the dashboard is open, SteamVR shows the new overlay with the
+  same key again, so it is visible (and clicks start) before `Show-OverlayDashboard` is called.

@@ -41,7 +41,9 @@ public:
 
 private:
     std::deque<std::string> pending_;
+    static constexpr int kMaxMisses = 30;
     int step_ = 0;
+    int misses_ = 0;
     float x_ = 0, y_ = 0;
 };
 

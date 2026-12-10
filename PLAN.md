@@ -181,12 +181,12 @@ Purpose: catch real-hardware surprises (SlimeVR update pattern, real controller 
 
 ### Phase 11 — Dashboard overlay
 
-- [ ] **11.1** `overlay/main.cpp`: `VR_Init(VRApplication_Overlay)` with retry for up to ~30 s if vrserver isn't ready, `CreateDashboardOverlay("vrchatrecal.dashboard", "T-Pose Calibrator", ...)`, thumbnail, mouse input method and scale, single-instance mutex `Local\VRChatRecalibratorOverlay`, exit on `VREvent_Quit`.
+- [x] **11.1** `overlay/main.cpp`: `VR_Init(VRApplication_Overlay)` with retry for up to ~30 s if vrserver isn't ready, `CreateDashboardOverlay("vrchatrecal.dashboard", "T-Pose Calibrator", ...)`, thumbnail, mouse input method and scale, single-instance mutex `Local\VRChatRecalibratorOverlay`, exit on `VREvent_Quit`.
 - [x] **11.2** `renderer_d3d11.*` part 1: D3D11 device on the adapter from `GetDXGIOutputInfo`, render a static test image into a texture, `SetOverlayTexture`. Integration test: `vrprobe` opens the dashboard on the overlay and saves its image; image matches.
 - [x] **11.3** `renderer_d3d11.*` part 2: ImGui rendered into the texture (only while visible, low rate otherwise), mouse events from `VREvent_MouseMove`/`MouseButtonDown`/`MouseButtonUp` fed to ImGui. Add a debug-build `--test-click x,y` input path so UI clicks can be tested without a laser pointer.
 - [x] **11.4** `ui.cpp`: **Fake T-pose** (arm), **Cancel**, **Record T-pose** (countdown shown); status panel (snapshot time, devices with role/serial and connected ✓/✗, state, remaining time, heading mode, hook/trigger health, driver connected); settings (auto-end mode, timer seconds, heading mode + fixed angle) sent via `set_config`.
-- [ ] **11.5** Dashboard events → driver (`dashboard {open}`; ARMED → ACTIVE only on close), status polling at ~4 Hz, floor transform sent on start, on chaperone change events and before `record`/`arm`.
-- [ ] **11.6** Integration tests: overlay image dumps of idle / armed / active / no-snapshot states (Claude reviews the PNGs); test-click on **Fake T-pose** → ARMED; closing the dashboard (testrig system button) → ACTIVE; settings persist across overlay restarts.
+- [x] **11.5** Dashboard events → driver (`dashboard {open}`; ARMED → ACTIVE only on close), status polling at ~4 Hz, floor transform sent on start, on chaperone change events and before `record`/`arm`.
+- [x] **11.6** Integration tests: overlay image dumps of idle / armed / active / no-snapshot states (Claude reviews the PNGs); test-click on **Fake T-pose** → ARMED; closing the dashboard (testrig system button) → ACTIVE; settings persist across overlay restarts.
 
 ### Phase 12 — Overlay lifecycle
 
