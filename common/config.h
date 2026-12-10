@@ -10,7 +10,7 @@
 //   arm_timeout_seconds       (0, 3600]                    default 120
 //   heading_mode              "auto" | "fixed"             default "auto"
 //   fixed_heading_deg         any finite, wrapped to (-180, 180]  default 0
-//   trigger_threshold         (0.2, 1]                     default 0.8
+//   trigger_threshold         (0.2, 1]                     default 0.5
 //   trigger_confirm_delay_ms  [0, 5000]                    default 300
 //   record_countdown_seconds  [0, 60]                      default 3
 //   record_window_ms          [50, 5000]                   default 500
@@ -71,7 +71,7 @@ struct Config {
     double arm_timeout_seconds = 120;
     HeadingMode heading_mode = HeadingMode::Auto;
     double fixed_heading_deg = 0;
-    double trigger_threshold = 0.8;
+    double trigger_threshold = 0.5;
     int trigger_confirm_delay_ms = 300;
     double record_countdown_seconds = 3;
     int record_window_ms = 500;

@@ -566,7 +566,7 @@ fallback). `Controller::EnterActive` resets it. Per frame it gets each hand's le
 1. `wait_release`: each trigger must be seen below 0.2 once since activation (latched per hand, so
    triggers held while entering ACTIVE count only after they are let go; the two needn't be released
    at the same moment).
-2. `wait_pull`: both at or above `trigger_threshold` (default 0.8) at the same time.
+2. `wait_pull`: both at or above `trigger_threshold` (default 0.5) at the same time.
 3. `confirming`: held for `trigger_confirm_delay_ms` (default 300); if either drops below the
    threshold (or its hand becomes unavailable) it goes back to `wait_pull` and the delay starts over.
 4. `confirmed` → `StateMachine::TriggersConfirmed` → `ACTIVE -> IDLE (triggers)`.
@@ -994,5 +994,5 @@ installed with `vrpathreg adddriver` from `%LOCALAPPDATA%\VRChatRecalibrator\dev
   1.1 s after the first full pull. In between, the left trigger dipped to 0.78 during
   the 300 ms confirm, below the 0.80 threshold, which restarted the confirm once. It
   works, but a firm, not full, pull on Quest controllers hovers around 0.8. Lowering
-  `trigger_threshold` to about 0.7 would be more forgiving.
+  `trigger_threshold` to about 0.7 would be more forgiving. The user chose 0.5 as the new default.
 - Nothing failed; the plan needs no changes.
