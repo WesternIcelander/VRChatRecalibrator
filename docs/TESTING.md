@@ -497,7 +497,7 @@ unknown updates; `activate` in triggers mode with `timer_seconds` 1.5 →
 `IDLE -> ACTIVE (activate: trigger detection unavailable, ending by timer after 1.5 s: ...)`, IDLE by
 `timer` after 1.5 s.
 
-Integration test `tests/integration/08_trigger_load_order.ps1` (not yet run) restarts test mode with
+Integration test `tests/integration/08_trigger_load_order.ps1` (passes) restarts test mode with
 `Restart-TestMode` (TestLib; `steamvr-test.ps1 stop` + `start -TestrigSettings ...`, so settings are
 backed up and restored as usual; the test data folder is emptied by each start):
 A) defaults (testrig, the forced HMD driver, is loaded before vrchatrecal and creates its controllers
