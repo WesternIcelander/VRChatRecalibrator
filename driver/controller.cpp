@@ -622,8 +622,11 @@ void Controller::EvaluateTriggers(double now)
             VRCR_LOG("triggers: both released, waiting for both >= %.2f (left %.2f, right %.2f)",
                      config_.trigger_threshold, l, r);
             break;
+        case TriggerEndDetector::Phase::Pressed:
+            VRCR_LOG("triggers: both pulled (left %.2f, right %.2f), ending when both are let go", l, r);
+            break;
         case TriggerEndDetector::Phase::Confirming:
-            VRCR_LOG("triggers: both pulled (left %.2f, right %.2f), ending in %d ms", l, r,
+            VRCR_LOG("triggers: both let go (left %.2f, right %.2f), ending in %d ms", l, r,
                      config_.trigger_confirm_delay_ms);
             break;
         case TriggerEndDetector::Phase::Confirmed:

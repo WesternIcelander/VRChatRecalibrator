@@ -567,30 +567,35 @@ fallback). `Controller::EnterActive` resets it. Per frame it gets each hand's le
    triggers held while entering ACTIVE count only after they are let go; the two needn't be released
    at the same moment).
 2. `wait_pull`: both at or above `trigger_threshold` (default 0.5) at the same time.
-3. `confirming`: latched once both were pulled together; after `trigger_confirm_delay_ms` (default
-   300) it ends, even if the triggers were let go in the meantime (a quick press is enough). The delay
-   only keeps the T-pose up while VRChat registers the confirm. (Until Phase 14 the triggers had to be
-   held for the whole delay; the user presses and releases at once, which made the first bed
-   calibration take 15 s.)
-4. `confirmed` → `StateMachine::TriggersConfirmed` → `ACTIVE -> IDLE (triggers)`.
+3. `pressed`: latched once both were pulled together, however briefly. Nothing happens while they
+   are held.
+4. `confirming`: both let go (below 0.2; a hand that becomes unavailable counts as let go). After
+   `trigger_confirm_delay_ms` (default 100) it ends, even if a trigger is pulled again in the
+   meantime. Fake mode therefore ends on triggers up, so VRChat sees the whole press and release
+   with the T-pose. History: until Phase 14 the triggers had to be held for 300 ms, and the user's
+   quick presses were dropped. Commit 97ac37d then ended fake mode 300 ms after triggers down. The
+   user asked for it to end on triggers up plus a tiny delay instead.
+5. `confirmed` → `StateMachine::TriggersConfirmed` → `ACTIVE -> IDLE (triggers)`.
 
 The hard timeout (30 s) always applies; timer mode never looks at the triggers. driver.log:
-`triggers: both released, waiting for both >= 0.80 (left 0.10, right 0.00)`,
-`triggers: both pulled (left 0.90, right 1.00), ending in 300 ms`,
-`triggers: confirmed (left 0.90, right 1.00; left dev-1, right dev-2)`.
+`triggers: both released, waiting for both >= 0.50 (left 0.10, right 0.00)`,
+`triggers: both pulled (left 0.90, right 1.00), ending when both are let go`,
+`triggers: both let go (left 0.00, right 0.00), ending in 100 ms`,
+`triggers: confirmed (left 0.00, right 0.00; left dev-1, right dev-2)`.
 
-Offline check (harness 3, stages `record triggers`): left hand = value + click, right hand = click
-only (through the `_003` shim): activation with both held → still ACTIVE after 0.8 s; released, then
-each trigger alone → ACTIVE; both pulled and let go after 150 ms → ACTIVE; both held → IDLE (triggers)
-after ≥ 0.3 s, replay stopped; timer mode with both pulled → IDLE (timer) after `timer_seconds`.
+Offline check (harness 3, stages `record triggers`; done before the triggers-up change): left hand =
+value + click, right hand = click only (through the `_003` shim): activation with both held → still
+ACTIVE after 0.8 s; released, then each trigger alone → ACTIVE; both held → IDLE (triggers), replay
+stopped; timer mode with both pulled → IDLE (timer) after `timer_seconds`.
 
 Integration test `tests/integration/09_triggers.ps1` (8.4): restarts test mode with
 `device_creation_delay_ms = 3000` unless trigger detection is already available (after `08` it is);
 mapping (status `left`/`right` follow `testrig-left`/`-right`, driver.log roles); arm + dashboard
 close in triggers mode with both triggers held → no end; released, each trigger alone, one below the
-threshold → no end; both pulled → IDLE (triggers) after ≥ 300 ms with the right values per hand in the
-log and the real (`lying_back`) poses back; with a 1.5 s confirm delay, a 150 ms press of both still
-ends it after the delay; timer mode (4 s) ignores pulled triggers and ends by the timer.
+threshold → no end; both pulled and held → still ACTIVE; one let go → still ACTIVE; both let go →
+IDLE (triggers) after ≥ 300 ms (the test's delay) with the right values per hand in the log and the
+real (`lying_back`) poses back; with a 1.5 s delay, a 150 ms press of both ends it 1.5 s after the
+release; timer mode (4 s) ignores pulled triggers and ends by the timer.
 
 ## Dashboard overlay tests (11.2, 11.6)
 
@@ -1019,8 +1024,8 @@ install was unregistered first. SteamVR was closed and restarted by the user.
   run went ARMED → ACTIVE on dashboard close, replayed 11 devices, and ended by triggers. The
   avatar afterwards looked right to the user. The first run took 15 s to end, because the user
   presses and releases both triggers at once: three presses shorter than the 300 ms confirm delay
-  were dropped. **Fixed after the session:** both pulled together now latches the confirm, and
-  fake mode ends after the delay even if the triggers were let go (commit 97ac37d). The default
+  were dropped. **Changed after the session:** pulling both together is latched, and fake mode
+  now ends when both triggers are let go, plus 100 ms (any press length). The default
   `trigger_threshold` was lowered to 0.5 before this session.
 - **14.5:** from bed without elbow trackers, in timer mode. SlimeVR reports switched-off elbow
   trackers as `disconnected,invalid` at 0 Hz, so they passed through and only the other 9
@@ -1031,7 +1036,7 @@ install was unregistered first. SteamVR was closed and restarted by the user.
   real use; it is covered by the testrig `lying_back` / `lying_side` integration tests.
 
 Follow-ups:
-- Install a build containing 97ac37d (quick press) and 8fd4c92 (log) and try the quick press
+- Install a build with the triggers-up end and the log fix (8fd4c92), and try a quick press
   once in VR.
-- Run the integration suite (especially `09_triggers`, which was changed for the quick press)
+- Run the integration suite (especially `09_triggers` and `18_overlay_lifecycle`, changed for the triggers-up end)
   when SteamVR is free.

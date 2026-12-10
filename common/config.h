@@ -11,7 +11,7 @@
 //   heading_mode              "auto" | "fixed"             default "auto"
 //   fixed_heading_deg         any finite, wrapped to (-180, 180]  default 0
 //   trigger_threshold         (0.2, 1]                     default 0.5
-//   trigger_confirm_delay_ms  [0, 5000]                    default 300
+//   trigger_confirm_delay_ms  [0, 5000]                    default 100 (after both triggers are let go)
 //   record_countdown_seconds  [0, 60]                      default 3
 //   record_window_ms          [50, 5000]                   default 500
 
@@ -72,7 +72,7 @@ struct Config {
     HeadingMode heading_mode = HeadingMode::Auto;
     double fixed_heading_deg = 0;
     double trigger_threshold = 0.5;
-    int trigger_confirm_delay_ms = 300;
+    int trigger_confirm_delay_ms = 100;
     double record_countdown_seconds = 3;
     int record_window_ms = 500;
 

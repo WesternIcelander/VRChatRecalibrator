@@ -1,8 +1,8 @@
 # Ending fake mode with the controller triggers (steps 8.3, 8.4), testrig trigger input via set_input:
 # - left/right mapping: status triggers.left/right follow the matching testrig controller,
 # - triggers held while ACTIVE starts don't end it until both were released and pulled again,
-# - one trigger alone doesn't end it; a quick press of both (let go at once) ends it after the delay,
-# - both pulled -> IDLE (triggers) after trigger_confirm_delay_ms, real poses return,
+# - one trigger alone doesn't end it; nothing happens while both are held,
+# - both pulled, then both let go -> IDLE (triggers) trigger_confirm_delay_ms after the release (also for a quick press),
 # - (click-only controllers: testrig reports value and click, so the click fallback is covered by
 #   the unit tests and the offline harness),
 # - timer mode ignores the triggers and ends after timer_seconds.
@@ -71,35 +71,42 @@ Set-Triggers 0.85 0.5
 Start-Sleep -Seconds 1
 Assert-True ((Get-State).state -eq 'active') 'right below the threshold does not end ACTIVE'
 
-# Both pulled -> IDLE after the confirm delay.
+# Both pulled and held: nothing happens on triggers down. Let go -> IDLE after the delay.
 $since = Get-Date
-$t0 = Get-Date
 Set-Triggers 0.9 0.95
+Start-Sleep -Seconds 2
+Assert-True ((Get-State).state -eq 'active') 'both held: still ACTIVE (ends on triggers up)'
+Set-Triggers 0.1 0.95
+Start-Sleep -Milliseconds 800
+Assert-True ((Get-State).state -eq 'active') 'one let go, the other held: still ACTIVE'
+$t0 = Get-Date
+Set-Triggers 0 0
 $idle = Wait-DriverState 'idle' 5
 $elapsed = ((Get-Date) - $t0).TotalSeconds
 Assert-True ($idle.last_message -eq 'ACTIVE -> IDLE (triggers)') "ended by the triggers: $($idle.last_message)"
-Assert-True ($elapsed -ge 0.3) "not before the 300 ms confirm delay ($elapsed s)"
+Assert-True ($elapsed -ge 0.3) "not before the 300 ms delay after the release ($elapsed s)"
 $log = Get-DriverLogLines $since
-Assert-True (@($log | Where-Object { $_ -match 'triggers: confirmed \(left 0\.90, right 0\.95; left testrig-left, right testrig-right\)' }).Count -ge 1) 'confirmed with the right values per hand (driver.log)'
+Assert-True (@($log | Where-Object { $_ -match 'triggers: both pulled \(left 0\.90, right 0\.95\)' }).Count -ge 1) 'pulled with the right values per hand (driver.log)'
+Assert-True (@($log | Where-Object { $_ -match 'triggers: confirmed \(left 0\.00, right 0\.00; left testrig-left, right testrig-right\)' }).Count -ge 1) 'confirmed after the release, devices per hand (driver.log)'
 Assert-True (@($log | Where-Object { $_ -match 'replay: stopped \(triggers\)' }).Count -ge 1) 'replay stopped by the triggers'
 Wait-ProbeMatchesPreset 'lying_back' 3 | Out-Null
 
-# A quick press of both (let go at once) still ends it once the confirm delay has passed;
-# a long delay makes the window wide enough to see it still ACTIVE after the release.
+# A quick press of both (let go at once) ends it after the delay; a long delay makes the window
+# wide enough to see it still ACTIVE after the release.
 Set-DriverConfig @{ trigger_confirm_delay_ms = 1500 } | Out-Null
 Set-Triggers 0 0
 Enter-Active | Out-Null
 Start-Sleep -Milliseconds 300
-$t0 = Get-Date
 Set-Triggers 1 1
 Start-Sleep -Milliseconds 150
+$t0 = Get-Date
 Set-Triggers 0 0
 Start-Sleep -Milliseconds 500
-Assert-True ((Get-State).state -eq 'active') 'still ACTIVE during the confirm delay after a quick press'
+Assert-True ((Get-State).state -eq 'active') 'still ACTIVE during the delay after the release'
 $idle = Wait-DriverState 'idle' 5
 $elapsed = ((Get-Date) - $t0).TotalSeconds
 Assert-True ($idle.last_message -eq 'ACTIVE -> IDLE (triggers)') "quick press ended by the triggers: $($idle.last_message)"
-Assert-True ($elapsed -ge 1.4) "not before the confirm delay ($elapsed s)"
+Assert-True ($elapsed -ge 1.4) "not before the delay after the release ($elapsed s)"
 
 # --- timer mode ignores the triggers
 Set-DriverConfig @{ auto_end = 'timer'; timer_seconds = 4; trigger_confirm_delay_ms = 300 } | Out-Null

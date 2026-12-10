@@ -45,7 +45,7 @@ TEST_CASE("config defaults match the plan")
     CHECK(c.heading_mode == HeadingMode::Auto);
     CHECK(c.fixed_heading_deg == 0);
     CHECK(c.trigger_threshold == doctest::Approx(0.5));
-    CHECK(c.trigger_confirm_delay_ms == 300);
+    CHECK(c.trigger_confirm_delay_ms == 100);
     CHECK(c.record_countdown_seconds == 3);
     CHECK(c.record_window_ms == 500);
 

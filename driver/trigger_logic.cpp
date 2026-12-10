@@ -79,19 +79,28 @@ void TriggerEndDetector::Reset()
     left_released_ = false;
     right_released_ = false;
     pulled_since_ = 0;
+    released_since_ = 0;
 }
 
 bool TriggerEndDetector::Update(double now, std::optional<double> left, std::optional<double> right,
-                                double threshold, double confirmDelaySeconds)
+                                double threshold, double releaseDelaySeconds)
 {
     if (phase_ == Phase::Confirmed) {
         return false;
     }
-    // Once both were pulled together, the confirm is latched: a quick press
-    // and release is enough. The delay only keeps the T-pose up long enough
-    // for VRChat to register the confirm; letting go doesn't cancel it.
+    const auto up = [](std::optional<double> v) { return !v || *v < kReleaseLevel; };
+    // Both were pulled together: latched. Fake mode ends on triggers up, a
+    // short delay after both are let go (an unavailable hand counts as up),
+    // so VRChat has seen the whole press and release with the T-pose.
+    if (phase_ == Phase::Pressed) {
+        if (!(up(left) && up(right))) {
+            return false;
+        }
+        phase_ = Phase::Confirming;
+        released_since_ = now;
+    }
     if (phase_ == Phase::Confirming) {
-        if (now - pulled_since_ >= confirmDelaySeconds) {
+        if (now - released_since_ >= releaseDelaySeconds) {
             phase_ = Phase::Confirmed;
             return true;
         }
@@ -114,12 +123,8 @@ bool TriggerEndDetector::Update(double now, std::optional<double> left, std::opt
         phase_ = Phase::WaitPull;
         return false;
     }
-    phase_ = Phase::Confirming;
+    phase_ = Phase::Pressed;
     pulled_since_ = now;
-    if (confirmDelaySeconds <= 0) {
-        phase_ = Phase::Confirmed;
-        return true;
-    }
     return false;
 }
 
@@ -128,6 +133,7 @@ const char* TriggerPhaseName(TriggerEndDetector::Phase p)
     switch (p) {
     case TriggerEndDetector::Phase::WaitRelease: return "wait_release";
     case TriggerEndDetector::Phase::WaitPull: return "wait_pull";
+    case TriggerEndDetector::Phase::Pressed: return "pressed";
     case TriggerEndDetector::Phase::Confirming: return "confirming";
     case TriggerEndDetector::Phase::Confirmed: return "confirmed";
     }

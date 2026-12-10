@@ -8,7 +8,8 @@
 //   why not (8.2).
 // - TriggerEndDetector: the end condition in ACTIVE (8.3): both triggers
 //   released (< 0.2) since activation, then both at or above the threshold at
-//   the same moment (a quick press is enough), then the confirm delay passes.
+//   the same moment (any press length), then both let go (< 0.2), then a short
+//   delay: fake mode ends on triggers up.
 #pragma once
 
 #include <cstdint>
@@ -63,31 +64,35 @@ public:
 
     enum class Phase {
         WaitRelease, // a trigger hasn't been released since activation
-        WaitPull,    // both released; waiting for both >= threshold
-        Confirming,  // both were >= threshold together at PulledSince(); latched
-        Confirmed,   // confirm delay passed (reported once by Update)
+        WaitPull,    // both released; waiting for both >= threshold at the same time
+        Pressed,     // both were pulled together (latched); waiting for both to be let go
+        Confirming,  // both let go (< kReleaseLevel) since ReleasedSince(); waiting for the delay
+        Confirmed,   // delay passed (reported once by Update)
     };
 
     // Start of ACTIVE: both triggers must be released first.
     void Reset();
 
     // Feeds the current levels (nullopt = that hand's trigger unavailable).
-    // Returns true once, `confirmDelaySeconds` after both triggers were at or
-    // above `threshold` at the same time (after both were released). Letting
-    // go during the delay doesn't cancel it.
+    // Returns true once: after both triggers were released since activation,
+    // then pulled to at least `threshold` at the same moment (any duration),
+    // then both let go below kReleaseLevel, `releaseDelaySeconds` after that
+    // release. Pulling again during the delay doesn't cancel it.
     bool Update(double now, std::optional<double> left, std::optional<double> right, double threshold,
-                double confirmDelaySeconds);
+                double releaseDelaySeconds);
 
     Phase GetPhase() const { return phase_; }
     bool LeftReleased() const { return left_released_; }
     bool RightReleased() const { return right_released_; }
     double PulledSince() const { return pulled_since_; }
+    double ReleasedSince() const { return released_since_; }
 
 private:
     Phase phase_ = Phase::WaitRelease;
     bool left_released_ = false;
     bool right_released_ = false;
     double pulled_since_ = 0;
+    double released_since_ = 0;
 };
 
 const char* TriggerPhaseName(TriggerEndDetector::Phase p); // "wait_release", ...

@@ -96,9 +96,10 @@ function Test-DashboardFlow {
     Set-Triggers 0 0
     Start-Sleep -Milliseconds 300
     Set-Triggers 0.95 0.95
+    Start-Sleep -Milliseconds 300
+    Set-Triggers 0 0 # fake mode ends on triggers up
     $idle = Wait-DriverState 'idle' 5
     Assert-True ($idle.last_message -eq 'ACTIVE -> IDLE (triggers)') "ended by the triggers: $($idle.last_message)"
-    Set-Triggers 0 0
     Wait-ProbeMatchesPreset 'lying_back' 3 | Out-Null
     $log = Get-OverlayLogLines $overlayLog
     Assert-True (@($log | Where-Object { $_ -match 'dashboard closed' }).Count -ge 1) 'overlay reported the dashboard close'
