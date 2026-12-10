@@ -204,7 +204,7 @@ Purpose: catch real-hardware surprises (SlimeVR update pattern, real controller 
 
 Follows `docs/USER_GUIDE.md`, so the guide gets tested too.
 
-- [ ] **14.1** Claude: replace the dev install with the release package per `docs/INSTALL.md`, start SteamVR, check the logs and that the overlay is running.
+- [x] **14.1** Claude: replace the dev install with the release package per `docs/INSTALL.md`, start SteamVR, check the logs and that the overlay is running.
 - [ ] **14.2** 👤 Standing, elbow trackers on: record via the dashboard's **Record T-pose** button (real laser pointer).
 - [ ] **14.3** 👤 In VRChat: press Calibrate, open and close the SteamVR dashboard; confirm VRChat stays in calibration mode.
 - [ ] **14.4** 👤 From bed, with elbow trackers: full flow (Calibrate → dashboard → **Fake T-pose** → close with system button → release, pull both triggers); check the avatar afterwards (arms, elbows, hips, feet while moving).
