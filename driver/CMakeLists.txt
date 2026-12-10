@@ -2,6 +2,8 @@
 # Drivers use only openvr_driver.h; they must not link openvr_api.
 add_library(driver_vrchatrecal SHARED
     driver_main.cpp
+    device_map.h
+    device_map.cpp
     hooks.h
     hooks.cpp
     log.h

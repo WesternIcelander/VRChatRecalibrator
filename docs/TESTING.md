@@ -224,3 +224,22 @@ can't interleave; after ~1000 spins the sample is dropped instead of blocking); 
 detour. Harness results (Debug build, fake host): two writer threads + one reader on one index
 for 0.5 s, ~3.7 M stores / 2.9 M reads, 0 torn reads; overhead of the hooked call ~90 ns
 (hook + guard + store incl. `QueryPerformanceCounter`) vs. ~25 ns for the plain virtual call.
+
+`driver/device_map.*` is the index → serial map. The detour only flags an index (first pose, or
+`deviceIsConnected` false → true); `RunFrame` reads `Prop_SerialNumber_String`,
+`Prop_DeviceClass_Int32`, `Prop_ControllerRoleHint_Int32`, `Prop_ModelNumber_String` through
+`vr::VRProperties()` (property reads stay off other drivers' threads), retries unreadable
+serials once per second, and also refreshes on `VREvent_TrackedDeviceActivated`. driver.log:
+
+```
+device [3] new: serial=testrig-left class=controller role=left model="testrig controller"
+devices (11): 0:testrig-hmd(hmd,-,250Hz), 1:testrig-left(controller,left,250Hz), ..., 7:testrig-left_elbow(tracker,optout,0Hz,disconnected,invalid)
+```
+
+The `devices` line is written every 5 s from `RunFrame` (rate = poses per second since the
+previous line). `changed` instead of `new` when a refresh finds different properties.
+
+Integration test `tests/integration/03_passthrough.ps1`: hook active, every testrig serial in the
+serial map with class/role/model, device list with rates > 10 Hz, `vrprobe` raw poses equal the
+scripted poses within float precision for all presets and an arbitrary `set_pose`, and
+`remove_device`/`add_device` shown as disconnected/connected.
