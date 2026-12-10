@@ -179,7 +179,9 @@ anything is off it keeps `state.json` and exits 1; otherwise the backups move to
 
 Tests are PowerShell scripts that throw on failure; helpers are in
 `tests/integration/lib/TestLib.ps1` (`Send-TestRig`, `Invoke-VrProbe`, `Wait-ProbeMatchesPreset`,
-`Assert-Pose`, `Get-DriverLogLines`, ...). `run-integration.ps1` adds a final `post_stop_restore`
+`Assert-Pose`, `Get-DriverLogLines`, ...), driver helpers (`Set-DriverConfig`,
+`Wait-DriverState`, `Invoke-Record`) and pose math matching `pose_math.h` (`Get-QuatMul`,
+`Get-QuatRotate`, `Get-YawQuat`, `Get-HeadingAuto`, `Get-FloorYRaw`, `Get-ReplayedPose`). `run-integration.ps1` adds a final `post_stop_restore`
 check (settings and chaperone files byte-identical, no test driver registered).
 
 ## Pose hook (driver)
@@ -347,3 +349,11 @@ Re-submission offline check: with the fake device driver paused during ACTIVE, t
 receiving the replayed poses of the snapshot devices (on the device driver's host object) and
 nothing for the device outside the snapshot; after `cancel` each replayed device received exactly
 its last real `DriverPose_t` (byte-identical) and nothing after that.
+
+Integration test `tests/integration/06_record.ps1` (6.3, not yet run): `standing_tpose` →
+`ipc_cli record` (1 s countdown shown in status, second `record` refused) → `snapshot.json` in the
+test data folder has all 11 serials with class/role, `heading_source` forward, `headset_height` =
+the headset's standing height, and every device at its preset raw pose moved to the floor under the
+headset (frame S); a second recording keeps the first file byte-identical as `snapshot.prev.json`;
+an untracked device (`lose_tracking`) is left out; `record` without a tracked headset is refused and
+leaves the snapshot unchanged; the user's `%APPDATA%` snapshot is untouched.
