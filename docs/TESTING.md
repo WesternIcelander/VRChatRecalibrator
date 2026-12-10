@@ -114,6 +114,27 @@ w ≥ 0. Usage: `vrprobe [devices] [--wait SERIAL,...|testrig] [--timeout SECOND
 `--timeout` also retries `VR_Init` while vrserver starts. Exit codes: 0 ok, 1 usage,
 2 `VR_Init` failed, 3 `--wait` timed out (JSON still written).
 
+
+## ipc_cli
+
+`build/bin/<Config>/ipc_cli.exe` — client of the driver pipe `\\.\pipe\VRChatRecalibrator`
+(shared client code: `common/ipc_client.*`, library `vrcr_ipc_client`).
+
+```
+ipc_cli [--no-vr] [--floor n1 ... n12] [--json] [--timeout MS] [--pipe NAME] <command>
+  status | arm | cancel | record | activate | set_config <json> | dashboard open|close | floor
+```
+
+Before `record`, `arm` and `activate` (and for `floor`) it reads `GetRawZeroPoseToStandingAbsoluteTrackingPose`
+via `VR_Init(VRApplication_Background)` (never starts SteamVR) and sends a `floor` request first;
+`--floor` sends the given 3x4 row-major matrix instead, `--no-vr` skips SteamVR. `--json` prints the
+response as JSON, otherwise `status` is pretty-printed. Exit codes: 0 ok, 1 usage, 2 driver unreachable
+(no pipe, busy, timeout), 3 refused by the driver, 4 no floor transform (`floor` command).
+In Windows PowerShell, escape the quotes of a JSON argument: `set_config '{\"timer_seconds\":20}'`.
+
+The driver serves one client at a time; a client that finds the pipe busy retries until its connect
+timeout. Integration helpers: `Invoke-IpcCli`, `Wait-IpcStatus` in `TestLib.ps1`.
+
 ## Test mode and integration tests
 
 Run everything (build, start SteamVR in test mode, run `tests/integration/NN_*.ps1`, stop, verify):

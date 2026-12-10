@@ -155,3 +155,35 @@ function Get-DriverLogLines([DateTime]$Since) {
     } finally { $fs.Dispose() }
     return , $lines
 }
+
+# --- ipc_cli -------------------------------------------------------------------
+
+function Get-IpcCliPath { return Join-Path $script:RepoRoot "build\bin\$($global:VrcrConfig)\ipc_cli.exe" }
+
+# Runs ipc_cli with --json and returns @{ ExitCode; Response (parsed JSON or $null); Text }.
+# Note: Windows PowerShell strips double quotes from native arguments, so a JSON
+# argument (set_config) must be passed with escaped quotes (\").
+function Invoke-IpcCli {
+    param([Parameter(Mandatory)][string[]]$Arguments, [switch]$Text)
+    $cliArgs = @($Arguments)
+    if (-not $Text) { $cliArgs = @('--json') + $cliArgs }
+    $out = & (Get-IpcCliPath) @cliArgs 2>&1 | ForEach-Object { "$_" }
+    $rc = $LASTEXITCODE
+    $joined = ($out -join "`n")
+    $resp = $null
+    if (-not $Text -and $joined.Contains('{')) {
+        try { $resp = $joined.Substring($joined.IndexOf('{')) | ConvertFrom-Json } catch { $resp = $null }
+    }
+    return [pscustomobject]@{ ExitCode = $rc; Response = $resp; Text = $joined }
+}
+
+# Polls `ipc_cli status` until the driver answers (its pipe exists).
+function Wait-IpcStatus([double]$TimeoutSeconds = 15) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $r = Invoke-IpcCli @('--no-vr', '--timeout', '1000', 'status')
+        if ($r.ExitCode -eq 0 -and $null -ne $r.Response) { return $r.Response }
+        if ((Get-Date) -gt $deadline) { throw "ipc_cli status did not answer within $TimeoutSeconds s (exit $($r.ExitCode)): $($r.Text)" }
+        Start-Sleep -Milliseconds 250
+    }
+}
