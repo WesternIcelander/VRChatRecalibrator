@@ -120,7 +120,7 @@ IDLE --record--> RECORDING (countdown, then 0.5 s averaging) --> IDLE (snapshot 
 
 ### Phase 2 — Test tooling
 
-- [ ] **2.1** `testrig` driver: virtual HMD, controllers and body trackers as described under "Test mode", scripted over its pipe, with the presets `standing_tpose`, `seated`, `lying_back`, `lying_side` (known exact poses, so tests can compare against numbers).
+- [x] **2.1** `testrig` driver: virtual HMD, controllers and body trackers as described under "Test mode", scripted over its pipe, with the presets `standing_tpose`, `seated`, `lying_back`, `lying_side` (known exact poses, so tests can compare against numbers).
 - [ ] **2.2** `vrprobe` tool: device list and poses as JSON (`VRApplication_Background`).
 - [ ] **2.3** `scripts/steamvr-test.ps1` (start/stop with settings backup/restore, refusal if SteamVR is in use) and `scripts/run-integration.ps1`. First integration test: SteamVR starts in test mode, `vrprobe` lists every testrig device at the preset poses, `driver.log` shows `vrchatrecal` loaded, `steamvr.vrsettings` is identical to the backup after `stop` and neither driver is still registered in `openvrpaths.vrpath`.
 

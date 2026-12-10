@@ -42,6 +42,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# With `powershell -File`, "-Target a,b" arrives as one string: split it.
+$Target = @($Target | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+
 $root = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $root 'build'
 

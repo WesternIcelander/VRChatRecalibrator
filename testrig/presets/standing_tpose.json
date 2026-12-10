@@ -1,0 +1,16 @@
+{
+    "description": "Standing T-pose at the origin, facing -Z (OpenVR forward), floor at y = 0. Head 1.70 m, arms spread along X at 1.45 m. Controllers rolled +-90 deg about Z (left +90, right -90).",
+    "devices": {
+        "testrig-hmd":         { "position": [ 0.00, 1.70,  0.00], "rotation": [1, 0, 0, 0] },
+        "testrig-left":        { "position": [-0.80, 1.45, -0.05], "rotation": [0.7071067811865476, 0, 0,  0.7071067811865476] },
+        "testrig-right":       { "position": [ 0.80, 1.45, -0.05], "rotation": [0.7071067811865476, 0, 0, -0.7071067811865476] },
+        "testrig-left_elbow":  { "position": [-0.45, 1.45,  0.00], "rotation": [1, 0, 0, 0] },
+        "testrig-right_elbow": { "position": [ 0.45, 1.45,  0.00], "rotation": [1, 0, 0, 0] },
+        "testrig-chest":       { "position": [ 0.00, 1.35, -0.10], "rotation": [1, 0, 0, 0] },
+        "testrig-hip":         { "position": [ 0.00, 1.00, -0.08], "rotation": [1, 0, 0, 0] },
+        "testrig-left_knee":   { "position": [-0.10, 0.50, -0.08], "rotation": [1, 0, 0, 0] },
+        "testrig-right_knee":  { "position": [ 0.10, 0.50, -0.08], "rotation": [1, 0, 0, 0] },
+        "testrig-left_foot":   { "position": [-0.12, 0.10, -0.05], "rotation": [1, 0, 0, 0] },
+        "testrig-right_foot":  { "position": [ 0.12, 0.10, -0.05], "rotation": [1, 0, 0, 0] }
+    }
+}

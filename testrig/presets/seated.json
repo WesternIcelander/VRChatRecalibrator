@@ -1,0 +1,16 @@
+{
+    "description": "Seated on a chair at (0.50, 0, 0.30), facing -Z, head upright at 1.20 m, hands resting in front of the lap. All rotations identity.",
+    "devices": {
+        "testrig-hmd":         { "position": [0.50, 1.20,  0.30], "rotation": [1, 0, 0, 0] },
+        "testrig-left":        { "position": [0.30, 0.70,  0.00], "rotation": [1, 0, 0, 0] },
+        "testrig-right":       { "position": [0.70, 0.70,  0.00], "rotation": [1, 0, 0, 0] },
+        "testrig-left_elbow":  { "position": [0.28, 0.85,  0.25], "rotation": [1, 0, 0, 0] },
+        "testrig-right_elbow": { "position": [0.72, 0.85,  0.25], "rotation": [1, 0, 0, 0] },
+        "testrig-chest":       { "position": [0.50, 0.90,  0.30], "rotation": [1, 0, 0, 0] },
+        "testrig-hip":         { "position": [0.50, 0.55,  0.38], "rotation": [1, 0, 0, 0] },
+        "testrig-left_knee":   { "position": [0.40, 0.55, -0.12], "rotation": [1, 0, 0, 0] },
+        "testrig-right_knee":  { "position": [0.60, 0.55, -0.12], "rotation": [1, 0, 0, 0] },
+        "testrig-left_foot":   { "position": [0.38, 0.10, -0.20], "rotation": [1, 0, 0, 0] },
+        "testrig-right_foot":  { "position": [0.62, 0.10, -0.20], "rotation": [1, 0, 0, 0] }
+    }
+}

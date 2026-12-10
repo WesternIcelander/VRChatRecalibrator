@@ -1,0 +1,16 @@
+{
+    "description": "Lying on the right side. Every device rotated q = (0.5, 0.5, -0.5, -0.5) (= Rz(-90) * Rx(+90)): forward points to +X, top of the head to +Z (headboard), person's right points down (-Y). Head at (0, 0.75, 0), body extends toward -Z; right limbs lower than left.",
+    "devices": {
+        "testrig-hmd":         { "position": [0.00, 0.75,  0.00], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-left":        { "position": [0.35, 0.80, -0.60], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-right":       { "position": [0.35, 0.62, -0.60], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-left_elbow":  { "position": [0.05, 0.88, -0.40], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-right_elbow": { "position": [0.05, 0.62, -0.40], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-chest":       { "position": [0.10, 0.75, -0.40], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-hip":         { "position": [0.10, 0.75, -0.75], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-left_knee":   { "position": [0.15, 0.80, -1.20], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-right_knee":  { "position": [0.15, 0.65, -1.20], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-left_foot":   { "position": [0.00, 0.76, -1.60], "rotation": [0.5, 0.5, -0.5, -0.5] },
+        "testrig-right_foot":  { "position": [0.00, 0.62, -1.60], "rotation": [0.5, 0.5, -0.5, -0.5] }
+    }
+}

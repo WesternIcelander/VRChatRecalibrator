@@ -1,0 +1,105 @@
+# Testing
+
+## testrig (test-only SteamVR driver)
+
+`testrig/` builds `driver_testrig.dll` and assembles a registrable driver folder at
+`build/testrig/testrig/` (target `testrig_package`, part of `ALL`):
+
+```
+build/testrig/testrig/
+  driver.vrdrivermanifest            name "testrig", hmd_presence *.*
+  bin/win64/driver_testrig.dll
+  presets/*.json                     pose presets (copied from testrig/presets/)
+  resources/settings/default.vrsettings
+  resources/input/testrig_{hmd,controller,tracker}_profile.json
+```
+
+It is never shipped and only registered by `scripts/steamvr-test.ps1` for test runs.
+
+### Devices
+
+| Serial | Class | Role hint | Inputs |
+|---|---|---|---|
+| `testrig-hmd` | HMD | – | `/input/system/click` |
+| `testrig-left` | Controller | LeftHand | `/input/system/click`, `/input/trigger/click`, `/input/trigger/value`, `/output/haptic` |
+| `testrig-right` | Controller | RightHand | same as left |
+| `testrig-hip`, `-chest`, `-left_foot`, `-right_foot`, `-left_knee`, `-right_knee`, `-left_elbow`, `-right_elbow` | GenericTracker | OptOut | – |
+
+All devices: manufacturer `VRChatRecalibrator`, tracking system `testrig`, universe id `0x7E570001`,
+model `testrig hmd` / `testrig controller` / `testrig tracker`.
+
+Poses are submitted exactly as scripted: `qWorldFromDriverRotation` and `qDriverFromHeadRotation`
+are identity, translations zero, velocities zero, `shouldApplyHeadModel = false`. So the raw
+tracking-space pose an app sees (`TrackingUniverseRawAndUncalibrated`) equals the scripted pose.
+By default all poses are resubmitted on every `RunFrame` (rate-limited to 250 Hz).
+
+The HMD has an `IVRDisplayComponent` (an "on desktop", non-real display: vrcompositor opens a
+small window, default 640x360 at 0,0), the same approach as SteamVR's `null` driver and the
+OpenVR `simplehmd` sample. Without a display component vrcompositor has nothing to render to.
+
+### Settings (`driver_testrig` section)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `initial_preset` | `standing_tpose` | preset applied at `Init` |
+| `device_creation_delay_ms` | 0 | controllers and trackers are added this long after `Init` (the HMD always at `Init`) — for load-order tests |
+| `manual_device_creation` | false | controllers and trackers are only added by `add_device` / `create_devices` |
+| `display_component` | true | give the HMD a display component |
+| `window_x/_y/_width/_height`, `render_width/_height`, `display_frequency` | 0, 0, 640, 360, 640, 720, 90 | display |
+
+`scripts/steamvr-test.ps1 start -TestrigSettings @{ device_creation_delay_ms = 5000 }` writes
+overrides into `steamvr.vrsettings` for the run.
+
+### Presets (`testrig/presets/*.json`)
+
+Raw tracking space, metres, OpenVR axes (+X right, +Y up, −Z forward), floor at y = 0.
+Rotations are quaternions `[w, x, y, z]`. `a = 0.7071067811865476`.
+
+**`standing_tpose`** — standing at the origin facing −Z, arms spread along X.
+
+| Device | Position | Rotation |
+|---|---|---|
+| hmd | (0, 1.70, 0) | identity |
+| left / right controller | (∓0.80, 1.45, −0.05) | left `[a,0,0,a]` (+90° about Z), right `[a,0,0,−a]` (−90° about Z) |
+| left / right elbow | (∓0.45, 1.45, 0) | identity |
+| chest | (0, 1.35, −0.10) | identity |
+| hip | (0, 1.00, −0.08) | identity |
+| left / right knee | (∓0.10, 0.50, −0.08) | identity |
+| left / right foot | (∓0.12, 0.10, −0.05) | identity |
+
+**`seated`** — on a chair at (0.50, 0, 0.30) facing −Z, all rotations identity: hmd (0.50, 1.20, 0.30),
+hands (0.30 / 0.70, 0.70, 0), elbows (0.28 / 0.72, 0.85, 0.25), chest (0.50, 0.90, 0.30),
+hip (0.50, 0.55, 0.38), knees (0.40 / 0.60, 0.55, −0.12), feet (0.38 / 0.62, 0.10, −0.20).
+
+**`lying_back`** — on the back, every device `[a, a, 0, 0]` (+90° about X): forward points up (+Y),
+top of the head points to +Z. Head at (0, 0.70, 0), body toward −Z, person's right = +X.
+Expected replay heading from the up vector: +Z.
+
+**`lying_side`** — on the right side, every device `[0.5, 0.5, −0.5, −0.5]` (= Rz(−90°)·Rx(+90°)):
+forward +X, top of the head +Z, person's right −Y. Head at (0, 0.75, 0), body toward −Z.
+Expected replay heading from the up vector: +Z.
+
+See the JSON files for every device position of the lying presets.
+
+### Pipe protocol (`\\.\pipe\VRChatRecalibratorTestRig`)
+
+Line based (UTF-8/ASCII, `\n` or `\r\n`). One request line in, one response line out:
+`ok`, `ok <payload>` or `error <message>`. One client at a time; a client may send many commands.
+Commands run on the driver's `RunFrame` thread; the response is sent after the command has been
+applied and the new pose submitted.
+
+| Command | Effect |
+|---|---|
+| `ping` | `ok pong` |
+| `list` | `ok <JSON array>`: serial, kind, created, index, connected, tracking, position, rotation, inputs |
+| `preset <name>` | set poses from `presets/<name>.json` |
+| `set_pose <serial> px py pz qw qx qy qz` | set one pose (quaternion is normalised) |
+| `get_pose <serial>` | `ok px py pz qw qx qy qz` |
+| `set_input <serial> <path> <value>` | scalar (`/input/trigger/value 0.9`) or boolean (`/input/trigger/click 1`, value ≥ 0.5 = pressed). Values set before a controller is created are applied when it activates. |
+| `remove_device <serial>` | report as disconnected (`deviceIsConnected=false`, `poseIsValid=false`). OpenVR has no real device removal. |
+| `add_device <serial>` | create the device if delayed, or reconnect it |
+| `create_devices` | create every device not created yet |
+| `lose_tracking <serial> [on\|off]` | `on`: `poseIsValid=false`, `TrackingResult_Running_OutOfRange`; `off`: back to OK |
+| `submit_mode always\|on_change` | `on_change`: poses are only submitted when changed by a command (simulates drivers that only send on change) |
+
+PowerShell client: `Send-TestRig` in `tests/integration/lib/TestLib.ps1`.

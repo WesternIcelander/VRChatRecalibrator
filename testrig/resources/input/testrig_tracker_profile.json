@@ -1,0 +1,13 @@
+{
+    "jsonid": "input_profile",
+    "controller_type": "testrig_tracker",
+    "device_class": "TrackedDeviceClass_GenericTracker",
+    "input_bindingui_mode": "single_device",
+    "should_show_binding_errors": false,
+    "input_source": {
+        "/pose/raw": {
+            "type": "pose"
+        }
+    },
+    "default_bindings": []
+}

@@ -1,0 +1,16 @@
+{
+    "description": "Lying on the back on a bed (top ~0.65 m). Every device rotated +90 deg about X: forward (-Z local) points up (+Y), top of the head (+Y local) points to +Z (headboard). Head at (0, 0.70, 0), body extends toward -Z, person's right is +X.",
+    "devices": {
+        "testrig-hmd":         { "position": [ 0.00, 0.70,  0.00], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-left":        { "position": [-0.30, 0.65, -0.80], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-right":       { "position": [ 0.30, 0.65, -0.80], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-left_elbow":  { "position": [-0.25, 0.65, -0.45], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-right_elbow": { "position": [ 0.25, 0.65, -0.45], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-chest":       { "position": [ 0.00, 0.75, -0.40], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-hip":         { "position": [ 0.00, 0.72, -0.75], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-left_knee":   { "position": [-0.10, 0.70, -1.20], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-right_knee":  { "position": [ 0.10, 0.70, -1.20], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-left_foot":   { "position": [-0.12, 0.65, -1.62], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] },
+        "testrig-right_foot":  { "position": [ 0.12, 0.65, -1.62], "rotation": [0.7071067811865476, 0.7071067811865476, 0, 0] }
+    }
+}

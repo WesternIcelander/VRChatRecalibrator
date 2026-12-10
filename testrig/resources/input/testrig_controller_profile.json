@@ -1,0 +1,27 @@
+{
+    "jsonid": "input_profile",
+    "controller_type": "testrig_controller",
+    "device_class": "TrackedDeviceClass_Controller",
+    "input_bindingui_mode": "controller_handed",
+    "should_show_binding_errors": false,
+    "input_source": {
+        "/input/system": {
+            "type": "button",
+            "click": true,
+            "order": 1
+        },
+        "/input/trigger": {
+            "type": "trigger",
+            "click": true,
+            "value": true,
+            "order": 2
+        },
+        "/pose/raw": {
+            "type": "pose"
+        },
+        "/output/haptic": {
+            "type": "vibration"
+        }
+    },
+    "default_bindings": []
+}

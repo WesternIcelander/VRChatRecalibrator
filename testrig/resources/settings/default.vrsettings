@@ -1,0 +1,16 @@
+{
+    "driver_testrig": {
+        "enable": true,
+        "initial_preset": "standing_tpose",
+        "device_creation_delay_ms": 0,
+        "manual_device_creation": false,
+        "display_component": true,
+        "window_x": 0,
+        "window_y": 0,
+        "window_width": 640,
+        "window_height": 360,
+        "render_width": 640,
+        "render_height": 720,
+        "display_frequency": 90.0
+    }
+}
