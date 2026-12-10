@@ -5,6 +5,7 @@
 
 #include <openvr_driver.h>
 
+#include <atomic>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -126,6 +127,9 @@ public:
     {
         try {
             PollEvents();
+            if (m_standby.exchange(false)) {
+                m_controller.OnStandby();
+            }
             hooks::CheckChain();
             device_map::RefreshDeviceInfo();
             trigger_watch::RunFrame();
@@ -143,8 +147,14 @@ public:
     }
 
     bool ShouldBlockStandbyMode() override { return false; }
-    void EnterStandby() override {}
-    void LeaveStandby() override {}
+    // SteamVR standby (headset idle/off): anything in progress is cancelled
+    // on the RunFrame thread (9.5); also VREvent_EnterStandbyMode in PollEvents.
+    void EnterStandby() override
+    {
+        VRCR_LOG("SteamVR: EnterStandby");
+        m_standby.store(true);
+    }
+    void LeaveStandby() override { VRCR_LOG("SteamVR: LeaveStandby"); }
 
 private:
     static constexpr int64_t kDeviceLogIntervalNs = 5000000000LL;
@@ -157,6 +167,12 @@ private:
         }
         vr::VREvent_t event{};
         while (host->PollNextEvent(&event, sizeof event)) {
+            if (event.eventType == vr::VREvent_EnterStandbyMode) {
+                VRCR_LOG("SteamVR: VREvent_EnterStandbyMode");
+                m_standby.store(true);
+            } else if (event.eventType == vr::VREvent_LeaveStandbyMode) {
+                VRCR_LOG("SteamVR: VREvent_LeaveStandbyMode");
+            }
             if (event.eventType == vr::VREvent_TrackedDeviceActivated) {
                 pose_state::RequestRefresh(event.trackedDeviceIndex);
             }
@@ -164,6 +180,7 @@ private:
     }
 
     int64_t m_lastDeviceLogNs = 0;
+    std::atomic<bool> m_standby{false};
     Controller m_controller;
 };
 

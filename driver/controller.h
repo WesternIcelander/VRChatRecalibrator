@@ -33,6 +33,8 @@ public:
     void Shutdown();
     // Executes queued IPC requests and drives the state machine timers.
     void RunFrame();
+    // SteamVR entered standby: cancels ARMED / ACTIVE / RECORDING (9.5).
+    void OnStandby();
 
 private:
     double Now() const;

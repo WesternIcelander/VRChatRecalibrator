@@ -809,3 +809,26 @@ Numbers (this machine, test mode, testrig: 11 devices at ~98 Hz, 2026-12-10):
 Well under the 1 µs target (the max is a single preempted call). Integration test
 `tests/integration/15_overhead.ps1` waits for an idle window, prints the line and checks mean < 1 µs
 (`run-integration.ps1 -Config Release -Filter 15_*` for the release numbers).
+
+## Edge cases and standby (9.5)
+
+Standby: SteamVR enters standby when the headset hasn't moved for `power.turnOffScreensTimeout`
+(user setting; with 0.1 it took ~10 s in test mode, the testrig headset being still). vrserver logs
+`0 - entering standby` / `leaving standby`; drivers get `VREvent_EnterStandbyMode` /
+`VREvent_LeaveStandbyMode` through `PollNextEvent`, and `IServerTrackedDeviceProvider::LeaveStandby()` is
+called, but **`EnterStandby()` was not called** on our provider (SteamVR 2.x, test mode). So the driver
+handles both: the event and `EnterStandby()` set a flag, and `RunFrame` calls `Controller::OnStandby`,
+which cancels ARMED / ACTIVE / RECORDING (`ACTIVE -> IDLE (cancel: SteamVR standby)`, replay stops, real
+poses re-submitted). Moving the headset (any changed pose) leaves standby. Note: during ACTIVE the
+replayed headset pose only follows the real headset's X/Z, so lying still in fake mode can trigger
+standby after the user's timeout (default 5 min here, far longer than the 30 s hard timeout).
+
+Integration test `tests/integration/16_edge_cases.ps1` (arm + dashboard close, so it also runs in
+Release): `arm` without a snapshot → refused (`no snapshot recorded`); snapshot recorded with the chest
+disconnected → the chest passes through at its real pose; both elbows `remove_device`d → the other 8
+snapshot devices are replayed, the elbows stay disconnected, an elbow added during ACTIVE is replayed;
+`lose_tracking testrig-hmd` + moving the invalid headset → every device stays at the held anchor and
+ACTIVE continues, tracking back → the anchor follows; then a test-mode restart with
+`power.turnOffScreensTimeout = 0.1` (`steamvr-test.ps1 start -ExtraSettings '<json>'`, TestLib
+`Restart-TestMode -ExtraSettings @{ power = @{ ... } }`): ACTIVE with a still headset is cancelled by
+standby after ~10 s.

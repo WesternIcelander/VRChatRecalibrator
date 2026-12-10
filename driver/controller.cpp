@@ -606,3 +606,19 @@ void Controller::LogOverhead()
 }
 
 } // namespace vrcr
+
+namespace vrcr {
+
+void Controller::OnStandby()
+{
+    if (!sm_) {
+        return;
+    }
+    if (sm_->State() == DriverState::Idle) {
+        VRCR_LOG("standby: nothing to cancel");
+        return;
+    }
+    sm_->Cancel(Now(), "SteamVR standby");
+}
+
+} // namespace vrcr
