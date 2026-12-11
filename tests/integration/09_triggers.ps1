@@ -67,9 +67,15 @@ Assert-True ((Get-State).state -eq 'active') 'left trigger alone does not end AC
 Set-Triggers 0 1
 Start-Sleep -Seconds 1
 Assert-True ((Get-State).state -eq 'active') 'right trigger alone does not end ACTIVE'
+# Release first: Set-Triggers sends left before right, so going straight from (0, 1) to
+# (0.85, 0.5) would briefly report (0.85, 1) = both pulled.
+Set-Triggers 0 0
+Start-Sleep -Milliseconds 300
+$belowSince = Get-Date
 Set-Triggers 0.85 0.5
 Start-Sleep -Seconds 1
 Assert-True ((Get-State).state -eq 'active') 'right below the threshold does not end ACTIVE'
+Assert-True (@(Get-DriverLogLines $belowSince | Where-Object { $_ -match 'triggers: both pulled' }).Count -eq 0) 'right below the threshold is not a press (driver.log)'
 
 # Both pulled and held: nothing happens on triggers down. Let go -> IDLE after the delay.
 $since = Get-Date
