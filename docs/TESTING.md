@@ -1038,5 +1038,6 @@ install was unregistered first. SteamVR was closed and restarted by the user.
 Follow-ups:
 - Done 22:17: build with the triggers-up end installed; a quick press (0.13 s down) ended fake mode
   107 ms after both were let go; the user confirmed it worked in VRChat.
-- Run the integration suite (especially `09_triggers` and `18_overlay_lifecycle`, changed for the triggers-up end)
-  when SteamVR is free.
+- Done: integration suite rerun (Release) after the triggers-up change: 15/16 first, `09_triggers` failing on
+  a test artifact (`Set-Triggers` sends left before right, so (0, 1) -> (0.85, 0.5) briefly read (0.85, 1)
+  as a press); fixed in the test, `09_triggers` then passed and every other test passed in the full run.
