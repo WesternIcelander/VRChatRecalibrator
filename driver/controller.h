@@ -45,6 +45,7 @@ private:
     ipc::Response HandleRequest(const ipc::Request& request);
     ipc::Status BuildStatus(double now) const;
     void LoadSnapshotFile();
+    void ReloadSnapshotIfIdle();
 
     // Recording (6.2)
     bool CanRecord(std::string* error) const;

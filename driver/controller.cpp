@@ -114,6 +114,17 @@ void Controller::LoadSnapshotFile()
     }
 }
 
+// Fake T-pose (arm) re-reads snapshot.json so a file replaced while SteamVR runs is used.
+// Only while IDLE: an armed/active replay keeps the snapshot it started with.
+void Controller::ReloadSnapshotIfIdle()
+{
+    if (sm_->State() != DriverState::Idle) {
+        return;
+    }
+    LoadSnapshotFile();
+    sm_->SetHasSnapshot(hasSnapshot_);
+}
+
 void Controller::RunFrame()
 {
     if (!sm_) {
@@ -160,6 +171,7 @@ ipc::Response Controller::HandleRequest(const ipc::Request& request)
     case ipc::Command::Status:
         break;
     case ipc::Command::Arm:
+        ReloadSnapshotIfIdle();
         apply(sm_->Arm(now));
         break;
     case ipc::Command::Cancel:
@@ -175,6 +187,7 @@ ipc::Response Controller::HandleRequest(const ipc::Request& request)
             resp.ok = false;
             resp.error = "'activate' is only available in debug builds";
         } else {
+            ReloadSnapshotIfIdle();
             apply(sm_->Activate(now));
         }
         break;

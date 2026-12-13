@@ -97,7 +97,9 @@ Explorer address bar):
 SteamVR's own log is `C:\Program Files (x86)\Steam\logs\vrserver.txt`; vrchatrecal's messages appear
 there as well.
 
-To go back to an older recording, close SteamVR and copy `snapshot.prev.json` over `snapshot.json`.
+To go back to an older recording, copy `snapshot.prev.json` over `snapshot.json`. SteamVR can stay
+running: **Fake T-pose** reads `snapshot.json` again each time it is clicked. If there was no valid
+snapshot when SteamVR started, the button stays greyed out until you record one or restart SteamVR.
 
 ## Driver settings (`steamvr.vrsettings`)
 
